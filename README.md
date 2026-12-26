@@ -1,15 +1,15 @@
-# DreamDroid (Milestone 2)
+# DreamDroid (Milestone 3)
 
 Procreate Dreams-inspired 2D animation Android app built with Kotlin, Gradle, and SurfaceView.
 
-## Milestone 2 Features (Procreate-style Upgrade)
-- **Multi-Layer Panel**: Add, Duplicate, Delete, Move Up/Down, Merge Down, Visibility toggle, Opacity slider, Blend Modes (Normal, Multiply, Screen, Overlay, Darken, Lighten), and Alpha Lock.
-- **Brush Library**: Studio Pen (velocity-tapered), Monoline, Soft Airbrush, Sketch Pencil, and Marker.
-- **Procreate Tools**: Paint Bucket Flood Fill (ColorDrop-style), Eyedropper color sampler, and Eraser.
-- **Procreate Gestures**: Smooth GPU-accelerated 2-finger Zoom/Pan/Rotate, 2-finger tap Undo, and 3-finger tap Redo.
-- **Flipbook Timeline**: Add, Duplicate, Delete frames, Onion Skinning, and Play/Pause (8/12/24 FPS).
+## Milestone 3 Features (Multi-Track Timeline & Keyframe Animation)
+- **Multi-Track Timeline**: Stack multiple Drawing Tracks and PNG/Image Tracks with draggable playhead scrubbing, clip drag-to-move, left/right clip trim handles, track visibility toggles, and clip delete/duplicate.
+- **PNG / Image Import**: Import transparent PNGs or images from device storage onto their own timeline track.
+- **Keyframe Animation**: Animate Move (X/Y), Scale, Rotation, and Opacity per clip with **Linear**, **Ease In**, **Ease Out**, and **Ease In-Out** cubic interpolation.
+- **Direct Stage Transform Mode**: Drag clips directly on the Stage to position them; keyframes appear as amber diamonds (`◆`) on the timeline.
+- **Full Milestone 1 & 2 Drawing Suite**: GPU-accelerated 2-finger Zoom/Pan/Rotate, 2-finger tap Undo, 3-finger tap Redo, Multi-Layer Panel (Blend Modes, Alpha Lock, Opacity, Reorder, Merge), 5 Brush Presets, Flood Fill, Eyedropper, and Onion Skinning.
 
 ## Build APK via GitHub Actions
-1. Upload/push all files from `DreamDroid/` to your GitHub repository.
+1. Push/upload all files from `DreamDroid/` to your GitHub repository.
 2. Open the **Actions** tab -> **Build DreamDroid Debug APK**.
-3. Download **DreamDroid-Milestone2-Debug-APK** from Artifacts.
+3. Download **DreamDroid-Milestone3-Debug-APK** from Artifacts.

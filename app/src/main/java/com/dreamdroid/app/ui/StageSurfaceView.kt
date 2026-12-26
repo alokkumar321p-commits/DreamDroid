@@ -10,6 +10,7 @@ import android.view.SurfaceHolder
 import android.view.SurfaceView
 import com.dreamdroid.app.engine.DrawingEngine
 import com.dreamdroid.app.engine.FloodFillEngine
+import com.dreamdroid.app.engine.KeyframeInterpolator
 import com.dreamdroid.app.model.*
 import com.dreamdroid.app.util.CanvasTransform
 import kotlin.math.hypot
@@ -28,6 +29,8 @@ class StageSurfaceView @JvmOverloads constructor(
     var onColorSampled: ((Int) -> Unit)? = null
     var onTwoFingerTapUndo: (() -> Unit)? = null
     var onThreeFingerTapRedo: (() -> Unit)? = null
+    var onClipDragged: ((Float, Float) -> Unit)? = null
+    var onCannotDrawHint: ((String) -> Unit)? = null
 
     private val transform = CanvasTransform()
     private var drawingEngine: DrawingEngine? = null
@@ -37,6 +40,12 @@ class StageSurfaceView @JvmOverloads constructor(
     private var activeStroke: Stroke? = null
     private var lastVelocity = 0f
 
+    // Direct clip drag state in TRANSFORM mode
+    private var dragStartStageX = 0f
+    private var dragStartStageY = 0f
+    private var dragInitialClipX = 0f
+    private var dragInitialClipY = 0f
+
     // VSync frame coalescing
     private var renderScheduled = false
     private val frameCallback = Choreographer.FrameCallback {
@@ -44,8 +53,7 @@ class StageSurfaceView @JvmOverloads constructor(
         renderStageNow()
     }
 
-    // Multi-touch gesture & Procreate tap-undo/redo state
-    private enum class TouchMode { NONE, DRAW, GESTURE }
+    private enum class TouchMode { NONE, DRAW, GESTURE, TRANSFORM_DRAG }
     private var touchMode = TouchMode.NONE
     private var gesturePointerId0 = MotionEvent.INVALID_POINTER_ID
     private var gesturePointerId1 = MotionEvent.INVALID_POINTER_ID
@@ -88,10 +96,6 @@ class StageSurfaceView @JvmOverloads constructor(
     fun resetView() {
         transform.fitStageToView(width, height, project.canvasWidth, project.canvasHeight)
         requestRender()
-    }
-
-    fun generateThumbnailFor(frame: AnimationFrame): Bitmap? {
-        return drawingEngine?.generateThumbnail(frame)
     }
 
     fun generateLayerThumbnailFor(layer: Layer): Bitmap? {
@@ -150,18 +154,15 @@ class StageSurfaceView @JvmOverloads constructor(
                 canvas.save()
                 canvas.clipRect(stageRect)
 
-                val idx = project.currentFrameIndex
                 val showOnion = onionSkinEnabled && !isPlaying
-                val prevFrame = if (showOnion && idx > 0) project.frames[idx - 1] else null
-                val nextFrame = if (showOnion && idx < project.frames.lastIndex) project.frames[idx + 1] else null
+                val showOverlay = brushSettings.toolType == ToolType.TRANSFORM && !isPlaying
 
                 engine.renderStageFast(
                     targetCanvas = canvas,
-                    currentFrame = project.currentFrame,
-                    prevFrame = prevFrame,
-                    nextFrame = nextFrame,
+                    project = project,
                     showOnion = showOnion,
-                    activeStroke = activeStroke
+                    activeStroke = activeStroke,
+                    showTransformOverlay = showOverlay
                 )
                 canvas.restore()
 
@@ -173,6 +174,32 @@ class StageSurfaceView @JvmOverloads constructor(
                 holder.unlockCanvasAndPost(canvas)
             }
         }
+    }
+
+    /**
+     * Converts screen coordinates into the selected clip's local drawing coordinates
+     * (accounting for both Canvas zoom/pan/rotate AND Clip keyframe transform).
+     */
+    private fun screenToActiveClipLocal(screenX: Float, screenY: Float): PointF {
+        val stagePt = transform.screenToStage(screenX, screenY)
+        val clip = project.selectedClip ?: return stagePt
+        val tr = KeyframeInterpolator.evaluate(clip, project.currentPlayheadFrame)
+
+        val clipMatrix = Matrix()
+        val cx = project.canvasWidth * 0.5f
+        val cy = project.canvasHeight * 0.5f
+        clipMatrix.postTranslate(-cx, -cy)
+        clipMatrix.postScale(tr.scale, tr.scale)
+        clipMatrix.postRotate(tr.rotation)
+        clipMatrix.postTranslate(cx + tr.x, cy + tr.y)
+
+        val inv = Matrix()
+        if (clipMatrix.invert(inv)) {
+            val pts = floatArrayOf(stagePt.x, stagePt.y)
+            inv.mapPoints(pts)
+            return PointF(pts[0], pts[1])
+        }
+        return stagePt
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -189,8 +216,14 @@ class StageSurfaceView @JvmOverloads constructor(
                 if (!isPlaying) {
                     when (brushSettings.toolType) {
                         ToolType.BRUSH, ToolType.ERASER -> {
-                            touchMode = TouchMode.DRAW
-                            startStroke(event.x, event.y)
+                            val frame = project.activeDrawingFrame
+                            if (frame == null) {
+                                onCannotDrawHint?.invoke("Select a Drawing clip under the playhead to draw")
+                                touchMode = TouchMode.NONE
+                            } else {
+                                touchMode = TouchMode.DRAW
+                                startStroke(event.x, event.y, frame)
+                            }
                         }
                         ToolType.FILL -> {
                             touchMode = TouchMode.NONE
@@ -199,6 +232,20 @@ class StageSurfaceView @JvmOverloads constructor(
                         ToolType.EYEDROPPER -> {
                             touchMode = TouchMode.NONE
                             sampleColorAtScreen(event.x, event.y)
+                        }
+                        ToolType.TRANSFORM -> {
+                            val clip = project.selectedClip
+                            if (clip != null && clip.containsGlobalFrame(project.currentPlayheadFrame)) {
+                                val st = transform.screenToStage(event.x, event.y)
+                                val cur = KeyframeInterpolator.evaluate(clip, project.currentPlayheadFrame)
+                                dragStartStageX = st.x
+                                dragStartStageY = st.y
+                                dragInitialClipX = cur.x
+                                dragInitialClipY = cur.y
+                                touchMode = TouchMode.TRANSFORM_DRAG
+                            } else {
+                                touchMode = TouchMode.NONE
+                            }
                         }
                     }
                 }
@@ -244,6 +291,11 @@ class StageSurfaceView @JvmOverloads constructor(
                         prevY1 = currY1
                         requestRender()
                     }
+                } else if (touchMode == TouchMode.TRANSFORM_DRAG && event.pointerCount == 1) {
+                    val st = transform.screenToStage(event.x, event.y)
+                    val newX = dragInitialClipX + (st.x - dragStartStageX)
+                    val newY = dragInitialClipY + (st.y - dragStartStageY)
+                    onClipDragged?.invoke(newX, newY)
                 } else if (touchMode == TouchMode.DRAW && event.pointerCount == 1) {
                     for (h in 0 until event.historySize) {
                         addPointToStroke(
@@ -291,10 +343,14 @@ class StageSurfaceView @JvmOverloads constructor(
 
     private fun performFloodFill(screenX: Float, screenY: Float) {
         val engine = drawingEngine ?: return
-        val layer = project.currentFrame.activeLayer
+        val frame = project.activeDrawingFrame ?: run {
+            onCannotDrawHint?.invoke("Select a Drawing clip under the playhead to fill")
+            return
+        }
+        val layer = frame.activeLayer
         if (!layer.isVisible) return
 
-        val pt = transform.screenToStage(screenX, screenY)
+        val pt = screenToActiveClipLocal(screenX, screenY)
         val layerBmp = engine.renderSingleLayerToBitmap(layer)
         val filledBmp = FloodFillEngine.computeFillBitmap(
             sourceLayerBitmap = layerBmp,
@@ -320,11 +376,11 @@ class StageSurfaceView @JvmOverloads constructor(
         onColorSampled?.invoke(color)
     }
 
-    private fun startStroke(screenX: Float, screenY: Float) {
-        val layer = project.currentFrame.activeLayer
+    private fun startStroke(screenX: Float, screenY: Float, frame: AnimationFrame) {
+        val layer = frame.activeLayer
         if (!layer.isVisible) return
 
-        val pt = transform.screenToStage(screenX, screenY)
+        val pt = screenToActiveClipLocal(screenX, screenY)
         lastVelocity = 0f
         val stroke = Stroke(
             toolType = brushSettings.toolType,
@@ -353,7 +409,7 @@ class StageSurfaceView @JvmOverloads constructor(
 
     private fun addPointToStroke(screenX: Float, screenY: Float, timestamp: Long) {
         val stroke = activeStroke ?: return
-        val pt = transform.screenToStage(screenX, screenY)
+        val pt = screenToActiveClipLocal(screenX, screenY)
         val last = stroke.points.lastOrNull() ?: return
 
         val dist = hypot((pt.x - last.x).toDouble(), (pt.y - last.y).toDouble()).toFloat()
@@ -373,7 +429,6 @@ class StageSurfaceView @JvmOverloads constructor(
                 (stroke.baseSize * 0.55f * factor).coerceAtLeast(2f)
             }
             else -> {
-                // STUDIO_PEN: expressive Procreate ink taper
                 val factor = (1.15f - (lastVelocity * 0.24f)).coerceIn(0.35f, 1.12f)
                 stroke.baseSize * factor
             }
@@ -385,8 +440,9 @@ class StageSurfaceView @JvmOverloads constructor(
     private fun finishStroke() {
         val stroke = activeStroke ?: return
         activeStroke = null
-        if (stroke.points.isNotEmpty()) {
-            project.currentFrame.activeLayer.actions.add(stroke)
+        val frame = project.activeDrawingFrame
+        if (frame != null && stroke.points.isNotEmpty()) {
+            frame.activeLayer.actions.add(stroke)
             onActionFinished?.invoke(stroke)
         }
         invalidateStageCache()

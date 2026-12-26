@@ -54,7 +54,7 @@
                 android:layout_weight="1"
                 android:minWidth="8dp" />
 
-            <!-- Procreate Drawing Tools -->
+            <!-- Procreate Dreams Drawing + Transform Tools -->
             <ImageButton
                 android:id="@+id/btnBrush"
                 android:layout_width="38dp"
@@ -89,6 +89,15 @@
                 android:background="?attr/selectableItemBackgroundBorderless"
                 android:contentDescription="@string/tool_eyedropper"
                 android:src="@drawable/ic_eyedropper"
+                app:tint="@color/icon_inactive" />
+
+            <ImageButton
+                android:id="@+id/btnTransform"
+                android:layout_width="38dp"
+                android:layout_height="38dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/tool_transform"
+                android:src="@drawable/ic_transform"
                 app:tint="@color/icon_inactive" />
 
             <View
@@ -162,7 +171,7 @@
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toBottomOf="@id/topToolbarScroll" />
 
-    <!-- Floating Brush Preset + Size & Opacity Controls -->
+    <!-- Floating Brush Preset + Size & Opacity Controls (Left Side - visible when Drawing) -->
     <LinearLayout
         android:id="@+id/brushControlPanel"
         android:layout_width="172dp"
@@ -249,6 +258,185 @@
             android:thumbTint="@color/text_primary" />
     </LinearLayout>
 
+    <!-- Floating Transform & Keyframe Inspector Panel (Left Side - visible when Transform tool is active) -->
+    <LinearLayout
+        android:id="@+id/keyframePanel"
+        android:layout_width="216dp"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="10dp"
+        android:layout_marginTop="10dp"
+        android:background="@drawable/bg_panel_dark"
+        android:elevation="6dp"
+        android:orientation="vertical"
+        android:padding="10dp"
+        android:visibility="gone"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/topToolbarScroll">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+            <TextView
+                android:id="@+id/tvKeyframeClipTitle"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="Transform &amp; Keyframe"
+                android:textColor="@color/text_primary"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+            <TextView
+                android:id="@+id/btnResetTransform"
+                android:layout_width="wrap_content"
+                android:layout_height="24dp"
+                android:background="@drawable/bg_tool_pill"
+                android:gravity="center"
+                android:paddingHorizontal="8dp"
+                android:text="Reset"
+                android:textColor="@color/text_secondary"
+                android:textSize="10sp" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/tvTransformPos"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="Drag stage to Move (X: 0, Y: 0)"
+            android:textColor="@color/text_secondary"
+            android:textSize="10sp" />
+
+        <!-- Scale -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:orientation="horizontal">
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="Scale"
+                android:textColor="@color/text_secondary"
+                android:textSize="11sp" />
+            <TextView
+                android:id="@+id/tvKfScaleValue"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="100%"
+                android:textColor="@color/text_primary"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+        <SeekBar
+            android:id="@+id/seekKfScale"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:max="300"
+            android:progress="100"
+            android:progressTint="@color/accent_blue"
+            android:thumbTint="@color/text_primary" />
+
+        <!-- Rotation -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:orientation="horizontal">
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="Rotation"
+                android:textColor="@color/text_secondary"
+                android:textSize="11sp" />
+            <TextView
+                android:id="@+id/tvKfRotValue"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="0°"
+                android:textColor="@color/text_primary"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+        <SeekBar
+            android:id="@+id/seekKfRotation"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:max="360"
+            android:progress="180"
+            android:progressTint="@color/accent_teal"
+            android:thumbTint="@color/text_primary" />
+
+        <!-- Opacity -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:orientation="horizontal">
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="Clip Opacity"
+                android:textColor="@color/text_secondary"
+                android:textSize="11sp" />
+            <TextView
+                android:id="@+id/tvKfOpacityValue"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="100%"
+                android:textColor="@color/text_primary"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+        <SeekBar
+            android:id="@+id/seekKfOpacity"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:max="100"
+            android:progress="100"
+            android:progressTint="@color/accent_purple"
+            android:thumbTint="@color/text_primary" />
+
+        <!-- Easing & Keyframe Toggle Buttons -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/btnKfEasing"
+                android:layout_width="0dp"
+                android:layout_height="30dp"
+                android:layout_marginEnd="6dp"
+                android:layout_weight="1"
+                android:background="@drawable/bg_tool_pill"
+                android:gravity="center"
+                android:text="Ease In-Out"
+                android:textColor="@color/text_primary"
+                android:textSize="10sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/btnToggleKeyframe"
+                android:layout_width="0dp"
+                android:layout_height="30dp"
+                android:layout_weight="1"
+                android:background="@drawable/bg_tool_pill"
+                android:gravity="center"
+                android:text="◆ + Key"
+                android:textColor="@color/text_primary"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+    </LinearLayout>
+
     <!-- Procreate-Style Floating Layers Popover Panel (Right Side) -->
     <LinearLayout
         android:id="@+id/layersPanel"
@@ -264,7 +452,6 @@
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintTop_toBottomOf="@id/topToolbarScroll">
 
-        <!-- Layers Header -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="34dp"
@@ -306,7 +493,6 @@
             android:layout_marginVertical="6dp"
             android:background="@color/divider" />
 
-        <!-- Layers List (Top layer at top) -->
         <androidx.recyclerview.widget.RecyclerView
             android:id="@+id/rvLayers"
             android:layout_width="match_parent"
@@ -319,7 +505,6 @@
             android:layout_marginVertical="6dp"
             android:background="@color/divider" />
 
-        <!-- Active Layer Controls -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -350,7 +535,6 @@
             android:progressTint="@color/accent_blue"
             android:thumbTint="@color/text_primary" />
 
-        <!-- Blend Mode & Alpha Lock Row -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -382,7 +566,6 @@
                 android:textSize="11sp" />
         </LinearLayout>
 
-        <!-- Layer Actions Row -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -445,15 +628,13 @@
         </LinearLayout>
     </LinearLayout>
 
-    <!-- Collapsible Bottom Flipbook Timeline -->
+    <!-- Collapsible Procreate Dreams-Style Multi-Track Timeline -->
     <LinearLayout
         android:id="@+id/timelineContainer"
         android:layout_width="0dp"
-        android:layout_height="136dp"
+        android:layout_height="196dp"
         android:background="@color/bg_timeline"
         android:orientation="vertical"
-        android:paddingTop="6dp"
-        android:paddingBottom="8dp"
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent">
@@ -463,79 +644,111 @@
             android:layout_height="1dp"
             android:background="@color/divider" />
 
-        <!-- Timeline Controls -->
-        <LinearLayout
+        <!-- Timeline Action Bar -->
+        <HorizontalScrollView
             android:layout_width="match_parent"
-            android:layout_height="38dp"
-            android:gravity="center_vertical"
-            android:orientation="horizontal"
-            android:paddingHorizontal="12dp">
+            android:layout_height="40dp"
+            android:fillViewport="true"
+            android:scrollbars="none">
 
-            <ImageButton
-                android:id="@+id/btnPlayPause"
-                android:layout_width="36dp"
-                android:layout_height="36dp"
-                android:background="@drawable/bg_tool_pill"
-                android:contentDescription="@string/action_play"
-                android:src="@drawable/ic_play"
-                app:tint="@color/text_primary" />
-
-            <TextView
-                android:id="@+id/tvFrameCounter"
+            <LinearLayout
                 android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="12dp"
-                android:text="Frame 1 / 1"
-                android:textColor="@color/text_primary"
-                android:textSize="12sp"
-                android:textStyle="bold" />
+                android:layout_height="match_parent"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingHorizontal="10dp">
 
-            <View
-                android:layout_width="0dp"
-                android:layout_height="1dp"
-                android:layout_weight="1" />
+                <ImageButton
+                    android:id="@+id/btnPlayPause"
+                    android:layout_width="34dp"
+                    android:layout_height="34dp"
+                    android:background="@drawable/bg_tool_pill"
+                    android:contentDescription="@string/action_play"
+                    android:src="@drawable/ic_play"
+                    app:tint="@color/text_primary" />
 
-            <TextView
-                android:id="@+id/btnDuplicateFrame"
-                android:layout_width="wrap_content"
-                android:layout_height="30dp"
-                android:layout_marginEnd="8dp"
-                android:background="@drawable/bg_tool_pill"
-                android:gravity="center"
-                android:paddingHorizontal="10dp"
-                android:text="@string/action_dup_frame"
-                android:textColor="@color/text_primary"
-                android:textSize="11sp" />
+                <TextView
+                    android:id="@+id/tvFrameCounter"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="8dp"
+                    android:text="F 1 / 48"
+                    android:textColor="@color/text_primary"
+                    android:textSize="11sp"
+                    android:textStyle="bold" />
 
-            <ImageButton
-                android:id="@+id/btnAddFrame"
-                android:layout_width="34dp"
-                android:layout_height="34dp"
-                android:layout_marginEnd="8dp"
-                android:background="@drawable/bg_tool_pill"
-                android:contentDescription="@string/action_add_frame"
-                android:src="@drawable/ic_add_frame"
-                app:tint="@color/accent_blue" />
+                <View
+                    android:layout_width="10dp"
+                    android:layout_height="1dp" />
 
-            <ImageButton
-                android:id="@+id/btnDeleteFrame"
-                android:layout_width="34dp"
-                android:layout_height="34dp"
-                android:background="@drawable/bg_tool_pill"
-                android:contentDescription="@string/action_del_frame"
-                android:src="@drawable/ic_delete_frame"
-                app:tint="@color/accent_danger" />
-        </LinearLayout>
+                <TextView
+                    android:id="@+id/btnAddDrawTrack"
+                    android:layout_width="wrap_content"
+                    android:layout_height="28dp"
+                    android:layout_marginEnd="6dp"
+                    android:background="@drawable/bg_tool_pill"
+                    android:gravity="center"
+                    android:paddingHorizontal="9dp"
+                    android:text="+ Draw"
+                    android:textColor="@color/accent_blue"
+                    android:textSize="11sp"
+                    android:textStyle="bold" />
 
-        <!-- Flipbook Frames Strip -->
-        <androidx.recyclerview.widget.RecyclerView
-            android:id="@+id/rvTimelineFrames"
+                <TextView
+                    android:id="@+id/btnImportImage"
+                    android:layout_width="wrap_content"
+                    android:layout_height="28dp"
+                    android:layout_marginEnd="6dp"
+                    android:background="@drawable/bg_tool_pill"
+                    android:gravity="center"
+                    android:paddingHorizontal="9dp"
+                    android:text="+ PNG"
+                    android:textColor="@color/accent_teal"
+                    android:textSize="11sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/btnQuickKeyframe"
+                    android:layout_width="wrap_content"
+                    android:layout_height="28dp"
+                    android:layout_marginEnd="6dp"
+                    android:background="@drawable/bg_tool_pill"
+                    android:gravity="center"
+                    android:paddingHorizontal="9dp"
+                    android:text="◆ Key"
+                    android:textColor="@color/accent_amber"
+                    android:textSize="11sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/btnAddDrawFrame"
+                    android:layout_width="wrap_content"
+                    android:layout_height="28dp"
+                    android:layout_marginEnd="6dp"
+                    android:background="@drawable/bg_tool_pill"
+                    android:gravity="center"
+                    android:paddingHorizontal="9dp"
+                    android:text="+ Frame"
+                    android:textColor="@color/text_primary"
+                    android:textSize="11sp" />
+
+                <ImageButton
+                    android:id="@+id/btnDeleteClip"
+                    android:layout_width="32dp"
+                    android:layout_height="32dp"
+                    android:background="@drawable/bg_tool_pill"
+                    android:contentDescription="Delete Clip"
+                    android:src="@drawable/ic_delete_frame"
+                    app:tint="@color/accent_danger" />
+            </LinearLayout>
+        </HorizontalScrollView>
+
+        <!-- Custom Multi-Track Timeline Canvas -->
+        <com.dreamdroid.app.ui.MultiTrackTimelineView
+            android:id="@+id/multiTrackTimelineView"
             android:layout_width="match_parent"
             android:layout_height="0dp"
-            android:layout_marginTop="4dp"
-            android:layout_weight="1"
-            android:clipToPadding="false"
-            android:paddingHorizontal="10dp" />
+            android:layout_weight="1" />
     </LinearLayout>
 
 </androidx.constraintlayout.widget.ConstraintLayout>

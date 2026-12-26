@@ -43,9 +43,25 @@ class DrawingEngine(
 
     private val blitPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val composePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val clipPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+
+    private val transformBoxPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 3f
+        color = Color.parseColor("#3B82F6")
+        pathEffect = DashPathEffect(floatArrayOf(14f, 10f), 0f)
+    }
+
+    private val pivotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = Color.parseColor("#F59E0B")
+    }
 
     private val layerBuffer: Bitmap = Bitmap.createBitmap(stageWidth, stageHeight, Bitmap.Config.ARGB_8888)
     private val layerCanvas = Canvas(layerBuffer)
+
+    private val clipBuffer: Bitmap = Bitmap.createBitmap(stageWidth, stageHeight, Bitmap.Config.ARGB_8888)
+    private val clipCanvas = Canvas(clipBuffer)
 
     private val onionBuffer: Bitmap = Bitmap.createBitmap(stageWidth, stageHeight, Bitmap.Config.ARGB_8888)
     private val onionCanvas = Canvas(onionBuffer)
@@ -76,52 +92,153 @@ class DrawingEngine(
         return out
     }
 
+    /**
+     * Multi-Track Stage Compositor (also reusable by Milestone 5 MP4 Exporter).
+     */
+    fun renderProjectToCanvas(
+        targetCanvas: Canvas,
+        project: AnimationProject,
+        globalFrame: Int,
+        showOnion: Boolean,
+        activeStroke: Stroke? = null,
+        showTransformOverlay: Boolean = false
+    ) {
+        targetCanvas.drawColor(Color.WHITE)
+
+        val selectedClip = project.selectedClip
+
+        for (track in project.tracks) {
+            if (!track.isVisible) continue
+
+            for (clip in track.clips) {
+                if (!clip.containsGlobalFrame(globalFrame)) continue
+
+                val tr = KeyframeInterpolator.evaluate(clip, globalFrame)
+                if (tr.opacity <= 0.005f) continue
+
+                when (clip.type) {
+                    TrackType.DRAWING -> {
+                        val frame = clip.getDrawingFrameAt(globalFrame) ?: continue
+                        val isSelectedClip = clip.id == selectedClip?.id
+
+                        // Optional Onion Skinning for selected drawing clip
+                        if (showOnion && isSelectedClip) {
+                            val local = globalFrame - clip.startFrame
+                            if (local > 0 && local - 1 < clip.drawingFrames.size) {
+                                val prevF = clip.drawingFrames[local - 1]
+                                val prevTr = KeyframeInterpolator.evaluate(clip, globalFrame - 1)
+                                targetCanvas.save()
+                                applyClipTransform(targetCanvas, prevTr)
+                                renderOnionFrame(targetCanvas, prevF, isPrevious = true)
+                                targetCanvas.restore()
+                            }
+                            if (local + 1 < clip.drawingFrames.size) {
+                                val nextF = clip.drawingFrames[local + 1]
+                                val nextTr = KeyframeInterpolator.evaluate(clip, globalFrame + 1)
+                                targetCanvas.save()
+                                applyClipTransform(targetCanvas, nextTr)
+                                renderOnionFrame(targetCanvas, nextF, isPrevious = false)
+                                targetCanvas.restore()
+                            }
+                        }
+
+                        clipBuffer.eraseColor(Color.TRANSPARENT)
+                        renderFrameToCanvas(
+                            clipCanvas,
+                            frame,
+                            if (isSelectedClip) activeStroke else null
+                        )
+
+                        targetCanvas.save()
+                        applyClipTransform(targetCanvas, tr)
+                        clipPaint.alpha = (tr.opacity * 255).toInt().coerceIn(0, 255)
+                        targetCanvas.drawBitmap(clipBuffer, 0f, 0f, clipPaint)
+
+                        if (showTransformOverlay && isSelectedClip) {
+                            drawTransformOverlay(targetCanvas, 0f, 0f, stageWidth.toFloat(), stageHeight.toFloat())
+                        }
+                        targetCanvas.restore()
+                    }
+
+                    TrackType.IMAGE -> {
+                        val bmp = clip.imageBitmap ?: continue
+                        val isSelectedClip = clip.id == selectedClip?.id
+
+                        // Center the image on the stage by default
+                        val left = (stageWidth - bmp.width) * 0.5f
+                        val top = (stageHeight - bmp.height) * 0.5f
+
+                        targetCanvas.save()
+                        applyClipTransform(targetCanvas, tr)
+                        clipPaint.alpha = (tr.opacity * 255).toInt().coerceIn(0, 255)
+                        targetCanvas.drawBitmap(bmp, left, top, clipPaint)
+
+                        if (showTransformOverlay && isSelectedClip) {
+                            drawTransformOverlay(targetCanvas, left, top, left + bmp.width, top + bmp.height)
+                        }
+                        targetCanvas.restore()
+                    }
+
+                    TrackType.AUDIO -> {
+                        // Audio tracks have no visual stage output
+                    }
+                }
+            }
+        }
+    }
+
     fun renderStageFast(
         targetCanvas: Canvas,
-        currentFrame: AnimationFrame,
-        prevFrame: AnimationFrame?,
-        nextFrame: AnimationFrame?,
+        project: AnimationProject,
         showOnion: Boolean,
-        activeStroke: Stroke?
+        activeStroke: Stroke?,
+        showTransformOverlay: Boolean
     ) {
-        val activeLayer = currentFrame.activeLayer
-        val needsFullComposite = activeStroke != null && (
-            activeStroke.toolType == ToolType.ERASER ||
-            activeStroke.alphaLock ||
-            activeStroke.preset == BrushPreset.AIRBRUSH ||
-            activeLayer.blendMode != LayerBlendMode.NORMAL ||
-            currentFrame.activeLayerIndex != currentFrame.layers.lastIndex
-        )
-
-        if (needsFullComposite) {
-            // Render through software stageCacheCanvas so BlendModes, BlurMaskFilter, AlphaLock & Eraser work identically
-            stageCacheCanvas.drawColor(Color.WHITE)
-            if (showOnion) {
-                if (prevFrame != null) renderOnionFrame(stageCacheCanvas, prevFrame, isPrevious = true)
-                if (nextFrame != null) renderOnionFrame(stageCacheCanvas, nextFrame, isPrevious = false)
-            }
-            renderFrameToCanvas(stageCacheCanvas, currentFrame, activeStroke)
+        if (activeStroke != null) {
+            // Re-composite live when actively drawing so transforms, blend modes, eraser & alpha lock stay exact
+            renderProjectToCanvas(
+                targetCanvas = stageCacheCanvas,
+                project = project,
+                globalFrame = project.currentPlayheadFrame,
+                showOnion = showOnion,
+                activeStroke = activeStroke,
+                showTransformOverlay = showTransformOverlay
+            )
             targetCanvas.drawBitmap(stageCache, 0f, 0f, blitPaint)
             isCacheDirty = true
             return
         }
 
         if (isCacheDirty) {
-            stageCacheCanvas.drawColor(Color.WHITE)
-            if (showOnion) {
-                if (prevFrame != null) renderOnionFrame(stageCacheCanvas, prevFrame, isPrevious = true)
-                if (nextFrame != null) renderOnionFrame(stageCacheCanvas, nextFrame, isPrevious = false)
-            }
-            renderFrameToCanvas(stageCacheCanvas, currentFrame, null)
+            renderProjectToCanvas(
+                targetCanvas = stageCacheCanvas,
+                project = project,
+                globalFrame = project.currentPlayheadFrame,
+                showOnion = showOnion,
+                activeStroke = null,
+                showTransformOverlay = showTransformOverlay
+            )
             isCacheDirty = false
         }
 
-        // O(1) GPU blit during 2-finger zoom/pan/rotate and normal top-layer drawing
+        // O(1) GPU blit during 2-finger zoom/pan/rotate
         targetCanvas.drawBitmap(stageCache, 0f, 0f, blitPaint)
+    }
 
-        if (activeStroke != null && activeLayer.isVisible) {
-            drawStroke(targetCanvas, activeStroke)
-        }
+    private fun applyClipTransform(canvas: Canvas, tr: TransformState) {
+        val cx = stageWidth * 0.5f
+        val cy = stageHeight * 0.5f
+        canvas.translate(cx + tr.x, cy + tr.y)
+        canvas.rotate(tr.rotation)
+        canvas.scale(tr.scale, tr.scale)
+        canvas.translate(-cx, -cy)
+    }
+
+    private fun drawTransformOverlay(canvas: Canvas, left: Float, top: Float, right: Float, bottom: Float) {
+        canvas.drawRect(left + 4f, top + 4f, right - 4f, bottom - 4f, transformBoxPaint)
+        val cx = (left + right) * 0.5f
+        val cy = (top + bottom) * 0.5f
+        canvas.drawCircle(cx, cy, 8f, pivotPaint)
     }
 
     fun renderFrameToCanvas(
@@ -244,23 +361,12 @@ class DrawingEngine(
         linePaint.strokeWidth = last.width.coerceAtLeast(1.5f)
         canvas.drawPath(tempPath, linePaint)
 
-        // Reset maskFilter/xfermode cleanly
         if (!isEraser) {
             linePaint.maskFilter = null
             pointPaint.maskFilter = null
             linePaint.xfermode = null
             pointPaint.xfermode = null
         }
-    }
-
-    fun generateThumbnail(frame: AnimationFrame, thumbWidth: Int = 192, thumbHeight: Int = 108): Bitmap {
-        val full = Bitmap.createBitmap(stageWidth, stageHeight, Bitmap.Config.ARGB_8888)
-        val c = Canvas(full)
-        c.drawColor(Color.WHITE)
-        renderFrameToCanvas(c, frame, null)
-        val scaled = Bitmap.createScaledBitmap(full, thumbWidth, thumbHeight, true)
-        full.recycle()
-        return scaled
     }
 
     fun generateLayerThumbnail(layer: Layer, thumbWidth: Int = 96, thumbHeight: Int = 54): Bitmap {
@@ -277,6 +383,7 @@ class DrawingEngine(
 
     fun release() {
         if (!layerBuffer.isRecycled) layerBuffer.recycle()
+        if (!clipBuffer.isRecycled) clipBuffer.recycle()
         if (!onionBuffer.isRecycled) onionBuffer.recycle()
         if (!stageCache.isRecycled) stageCache.recycle()
     }

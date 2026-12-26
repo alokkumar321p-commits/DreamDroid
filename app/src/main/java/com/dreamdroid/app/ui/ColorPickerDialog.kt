@@ -46,12 +46,11 @@ class ColorPickerDialog(
 
         fun updatePreview() {
             selectedColor = Color.HSVToColor(hsv)
-            val drawable = GradientDrawable().apply {
+            preview.background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
                 setColor(selectedColor)
                 setStroke(4, Color.WHITE)
             }
-            preview.background = drawable
             tvHex.text = String.format("#%06X", 0xFFFFFF and selectedColor)
         }
 

@@ -34,7 +34,6 @@ class LayersAdapter(
 
     override fun onBindViewHolder(holder: LayerViewHolder, position: Int) {
         val layers = layersProvider()
-        // Display topmost layer at top of RecyclerView
         val actualIndex = layers.lastIndex - position
         if (actualIndex !in layers.indices) return
 
@@ -56,12 +55,8 @@ class LayersAdapter(
         )
         holder.btnVis.alpha = if (layer.isVisible) 1.0f else 0.4f
 
-        holder.itemView.setOnClickListener {
-            onLayerSelected(actualIndex)
-        }
-        holder.btnVis.setOnClickListener {
-            onToggleVisibility(actualIndex)
-        }
+        holder.itemView.setOnClickListener { onLayerSelected(actualIndex) }
+        holder.btnVis.setOnClickListener { onToggleVisibility(actualIndex) }
     }
 
     override fun getItemCount(): Int = layersProvider().size

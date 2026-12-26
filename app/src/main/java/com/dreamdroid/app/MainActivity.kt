@@ -1,24 +1,28 @@
 package com.dreamdroid.app
 
 import android.content.res.ColorStateList
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
+import android.net.Uri
 import android.os.Bundle
 import android.view.View
 import android.widget.SeekBar
 import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.dreamdroid.app.databinding.ActivityMainBinding
+import com.dreamdroid.app.engine.KeyframeInterpolator
 import com.dreamdroid.app.engine.PlaybackEngine
 import com.dreamdroid.app.engine.UndoManager
 import com.dreamdroid.app.model.*
 import com.dreamdroid.app.ui.BrushLibraryDialog
 import com.dreamdroid.app.ui.ColorPickerDialog
 import com.dreamdroid.app.ui.LayersAdapter
-import com.dreamdroid.app.ui.TimelineAdapter
 
 class MainActivity : AppCompatActivity() {
 
@@ -26,12 +30,21 @@ class MainActivity : AppCompatActivity() {
     private val project = AnimationProject()
     private val undoManager = UndoManager()
     private lateinit var playbackEngine: PlaybackEngine
-    private lateinit var timelineAdapter: TimelineAdapter
     private lateinit var layersAdapter: LayersAdapter
 
     private val fpsOptions = listOf(8, 12, 24)
     private var isTimelineVisible = true
     private var isLayersPanelVisible = false
+    private var currentEasing: EasingType = EasingType.EASE_IN_OUT
+    private var isUpdatingKeyframeSliders = false
+
+    private val imagePickerLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            importImageFromUri(uri)
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -39,8 +52,9 @@ class MainActivity : AppCompatActivity() {
         setContentView(binding.root)
 
         setupStage()
-        setupTimeline()
+        setupMultiTrackTimeline()
         setupLayersPanel()
+        setupKeyframeInspector()
         setupToolbar()
         setupSliders()
         setupPlayback()
@@ -50,17 +64,20 @@ class MainActivity : AppCompatActivity() {
         updateBrushPresetChip()
         updateFrameCounter()
         syncActiveLayerInspector()
+        syncKeyframeInspector()
     }
 
     private fun setupStage() {
         binding.stageSurfaceView.initProject(project)
 
         binding.stageSurfaceView.onActionFinished = { action ->
-            val frame = project.currentFrame
-            val layer = frame.activeLayer
-            undoManager.recordAction(undoManager.keyFor(frame.id, layer.id), action)
-            refreshCurrentThumbnails()
-            updateUndoRedoTint()
+            val frame = project.activeDrawingFrame
+            if (frame != null) {
+                val layer = frame.activeLayer
+                undoManager.recordAction(undoManager.keyFor(frame.id, layer.id), action)
+                refreshActiveLayerThumbnail()
+                updateUndoRedoTint()
+            }
         }
 
         binding.stageSurfaceView.onColorSampled = { sampledColor ->
@@ -70,90 +87,286 @@ class MainActivity : AppCompatActivity() {
             updateToolIcons()
         }
 
-        binding.stageSurfaceView.onTwoFingerTapUndo = {
-            performUndo()
+        binding.stageSurfaceView.onTwoFingerTapUndo = { performUndo() }
+        binding.stageSurfaceView.onThreeFingerTapRedo = { performRedo() }
+
+        binding.stageSurfaceView.onCannotDrawHint = { msg ->
+            Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
         }
 
-        binding.stageSurfaceView.onThreeFingerTapRedo = {
-            performRedo()
+        binding.stageSurfaceView.onClipDragged = { newX, newY ->
+            val clip = project.selectedClip ?: return@onClipDragged
+            val cur = KeyframeInterpolator.evaluate(clip, project.currentPlayheadFrame)
+            applyTransformUpdate(clip, cur.copy(x = newX, y = newY))
         }
     }
 
-    private fun setupTimeline() {
-        timelineAdapter = TimelineAdapter(project.frames) { index ->
+    private fun setupMultiTrackTimeline() {
+        binding.multiTrackTimelineView.project = project
+
+        binding.multiTrackTimelineView.onPlayheadChanged = { _ ->
             if (playbackEngine.isPlaying) stopPlayback()
-            selectFrame(index)
-        }
-        binding.rvTimelineFrames.apply {
-            layoutManager = LinearLayoutManager(this@MainActivity, LinearLayoutManager.HORIZONTAL, false)
-            adapter = timelineAdapter
+            onPlayheadUpdated()
         }
 
-        binding.stageSurfaceView.post {
-            refreshCurrentThumbnails()
+        binding.multiTrackTimelineView.onClipSelected = { trackIdx, clip ->
+            if (playbackEngine.isPlaying) stopPlayback()
+            project.selectClip(trackIdx, clip)
+            // If user selects an Image clip while in Brush mode, switch to Transform automatically!
+            if (clip.type == TrackType.IMAGE && binding.stageSurfaceView.brushSettings.toolType != ToolType.TRANSFORM) {
+                binding.stageSurfaceView.brushSettings.toolType = ToolType.TRANSFORM
+                updateToolIcons()
+            }
+            onPlayheadUpdated()
         }
 
-        binding.btnAddFrame.setOnClickListener {
-            if (playbackEngine.isPlaying) stopPlayback()
-            val insertIndex = project.currentFrameIndex + 1
-            val newFrame = AnimationFrame()
-            newFrame.thumbnail = binding.stageSurfaceView.generateThumbnailFor(newFrame)
-            newFrame.activeLayer.thumbnail = binding.stageSurfaceView.generateLayerThumbnailFor(newFrame.activeLayer)
-            project.frames.add(insertIndex, newFrame)
-            timelineAdapter.notifyItemInserted(insertIndex)
-            selectFrame(insertIndex)
-            binding.rvTimelineFrames.smoothScrollToPosition(insertIndex)
+        binding.multiTrackTimelineView.onTrackVisibilityToggled = { trackIdx ->
+            val track = project.tracks[trackIdx]
+            track.isVisible = !track.isVisible
+            binding.stageSurfaceView.invalidateStageCache()
         }
 
-        binding.btnDuplicateFrame.setOnClickListener {
-            if (playbackEngine.isPlaying) stopPlayback()
-            val insertIndex = project.currentFrameIndex + 1
-            val copied = project.currentFrame.deepCopy()
-            copied.thumbnail = binding.stageSurfaceView.generateThumbnailFor(copied)
-            project.frames.add(insertIndex, copied)
-            timelineAdapter.notifyItemInserted(insertIndex)
-            selectFrame(insertIndex)
-            binding.rvTimelineFrames.smoothScrollToPosition(insertIndex)
+        binding.multiTrackTimelineView.onClipModified = {
+            updateFrameCounter()
+            syncKeyframeInspector()
+            binding.stageSurfaceView.invalidateStageCache()
         }
 
-        binding.btnDeleteFrame.setOnClickListener {
+        binding.btnAddDrawTrack.setOnClickListener {
             if (playbackEngine.isPlaying) stopPlayback()
-            if (project.frames.size <= 1) {
-                val frame = project.currentFrame
-                frame.activeLayer.actions.clear()
-                undoManager.clearKey(undoManager.keyFor(frame.id, frame.activeLayer.id))
-                refreshCurrentThumbnails()
-                binding.stageSurfaceView.invalidateStageCache()
-                updateUndoRedoTint()
-                Toast.makeText(this, "Active layer cleared", Toast.LENGTH_SHORT).show()
+            project.addDrawingTrack()
+            binding.stageSurfaceView.brushSettings.toolType = ToolType.BRUSH
+            updateToolIcons()
+            binding.multiTrackTimelineView.invalidate()
+            onPlayheadUpdated()
+            Toast.makeText(this, "Drawing track added", Toast.LENGTH_SHORT).show()
+        }
+
+        binding.btnImportImage.setOnClickListener {
+            if (playbackEngine.isPlaying) stopPlayback()
+            imagePickerLauncher.launch(arrayOf("image/*"))
+        }
+
+        binding.btnQuickKeyframe.setOnClickListener {
+            if (playbackEngine.isPlaying) stopPlayback()
+            toggleKeyframeAtPlayhead()
+        }
+
+        binding.btnAddDrawFrame.setOnClickListener {
+            if (playbackEngine.isPlaying) stopPlayback()
+            val clip = project.selectedClip
+            if (clip == null || clip.type != TrackType.DRAWING) {
+                Toast.makeText(this, "Select a Drawing clip to add frames", Toast.LENGTH_SHORT).show()
                 return@setOnClickListener
             }
-
-            val removeIndex = project.currentFrameIndex
-            val removed = project.frames.removeAt(removeIndex)
-            undoManager.clearFrame(removed.id)
-            timelineAdapter.notifyItemRemoved(removeIndex)
-            val nextIndex = (removeIndex - 1).coerceAtLeast(0)
-            selectFrame(nextIndex)
+            val nextGlobal = (project.currentPlayheadFrame + 1).coerceAtLeast(clip.startFrame)
+            clip.getOrCreateDrawingFrameAt(nextGlobal)
+            project.currentPlayheadFrame = nextGlobal
+            binding.multiTrackTimelineView.ensurePlayheadVisible()
+            onPlayheadUpdated()
         }
+
+        binding.btnDeleteClip.setOnClickListener {
+            if (playbackEngine.isPlaying) stopPlayback()
+            val clip = project.selectedClip ?: return@setOnClickListener
+            val track = project.tracks.firstOrNull { it.clips.contains(clip) } ?: return@setOnClickListener
+            if (project.tracks.size == 1 && track.clips.size == 1) {
+                Toast.makeText(this, "Cannot delete the last clip", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            track.clips.remove(clip)
+            if (track.clips.isEmpty() && project.tracks.size > 1) {
+                project.tracks.remove(track)
+            }
+            project.selectedTrackIndex = project.selectedTrackIndex.coerceIn(0, project.tracks.lastIndex)
+            project.selectedClipId = project.selectedTrack.clips.firstOrNull()?.id
+            binding.multiTrackTimelineView.invalidate()
+            onPlayheadUpdated()
+        }
+    }
+
+    private fun importImageFromUri(uri: Uri) {
+        try {
+            val bitmap = decodeScaledBitmap(uri, maxDim = 960)
+            if (bitmap == null) {
+                Toast.makeText(this, "Could not decode image", Toast.LENGTH_SHORT).show()
+                return
+            }
+            project.addImageTrack("PNG", bitmap)
+            binding.stageSurfaceView.brushSettings.toolType = ToolType.TRANSFORM
+            updateToolIcons()
+            binding.multiTrackTimelineView.invalidate()
+            onPlayheadUpdated()
+            Toast.makeText(this, "Image imported! Drag on stage & add keyframes", Toast.LENGTH_SHORT).show()
+        } catch (e: Exception) {
+            Toast.makeText(this, "Import failed: ${e.message}", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun decodeScaledBitmap(uri: Uri, maxDim: Int): Bitmap? {
+        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
+        if (opts.outWidth <= 0 || opts.outHeight <= 0) return null
+
+        var sample = 1
+        while (opts.outWidth / sample > maxDim || opts.outHeight / sample > maxDim) {
+            sample *= 2
+        }
+        val decodeOpts = BitmapFactory.Options().apply {
+            inSampleSize = sample
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        return contentResolver.openInputStream(uri)?.use {
+            BitmapFactory.decodeStream(it, null, decodeOpts)
+        }
+    }
+
+    private fun setupKeyframeInspector() {
+        binding.btnResetTransform.setOnClickListener {
+            val clip = project.selectedClip ?: return@setOnClickListener
+            applyTransformUpdate(clip, TransformState())
+        }
+
+        binding.seekKfScale.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                if (!fromUser || isUpdatingKeyframeSliders) return
+                val clip = project.selectedClip ?: return
+                val scale = progress.coerceAtLeast(10) / 100f
+                val cur = KeyframeInterpolator.evaluate(clip, project.currentPlayheadFrame)
+                applyTransformUpdate(clip, cur.copy(scale = scale))
+            }
+            override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+        })
+
+        binding.seekKfRotation.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                if (!fromUser || isUpdatingKeyframeSliders) return
+                val clip = project.selectedClip ?: return
+                val rot = (progress - 180).toFloat()
+                val cur = KeyframeInterpolator.evaluate(clip, project.currentPlayheadFrame)
+                applyTransformUpdate(clip, cur.copy(rotation = rot))
+            }
+            override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+        })
+
+        binding.seekKfOpacity.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                if (!fromUser || isUpdatingKeyframeSliders) return
+                val clip = project.selectedClip ?: return
+                val op = progress / 100f
+                val cur = KeyframeInterpolator.evaluate(clip, project.currentPlayheadFrame)
+                applyTransformUpdate(clip, cur.copy(opacity = op))
+            }
+            override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+        })
+
+        binding.btnKfEasing.setOnClickListener {
+            val entries = EasingType.entries
+            val nextIdx = (entries.indexOf(currentEasing) + 1) % entries.size
+            currentEasing = entries[nextIdx]
+            binding.btnKfEasing.text = currentEasing.label
+            val clip = project.selectedClip
+            clip?.findKeyframeAt(project.currentPlayheadFrame)?.easing = currentEasing
+            binding.stageSurfaceView.invalidateStageCache()
+        }
+
+        binding.btnToggleKeyframe.setOnClickListener {
+            toggleKeyframeAtPlayhead()
+        }
+    }
+
+    private fun applyTransformUpdate(clip: TimelineClip, newState: TransformState) {
+        if (clip.keyframes.isNotEmpty()) {
+            // Auto-keyframe at current playhead when clip is already keyframed
+            clip.setOrUpdateKeyframe(project.currentPlayheadFrame, newState, currentEasing)
+        } else {
+            clip.baseTransform = newState
+        }
+        syncKeyframeInspector()
+        binding.multiTrackTimelineView.invalidate()
+        binding.stageSurfaceView.invalidateStageCache()
+    }
+
+    private fun toggleKeyframeAtPlayhead() {
+        val clip = project.selectedClip
+        if (clip == null || !clip.containsGlobalFrame(project.currentPlayheadFrame)) {
+            Toast.makeText(this, "Move playhead onto a selected clip first", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val existing = clip.findKeyframeAt(project.currentPlayheadFrame)
+        if (existing != null) {
+            clip.removeKeyframeAt(project.currentPlayheadFrame)
+            Toast.makeText(this, "Keyframe removed", Toast.LENGTH_SHORT).show()
+        } else {
+            val state = KeyframeInterpolator.evaluate(clip, project.currentPlayheadFrame)
+            clip.setOrUpdateKeyframe(project.currentPlayheadFrame, state, currentEasing)
+            Toast.makeText(this, "Keyframe added ◆", Toast.LENGTH_SHORT).show()
+        }
+        syncKeyframeInspector()
+        binding.multiTrackTimelineView.invalidate()
+        binding.stageSurfaceView.invalidateStageCache()
+    }
+
+    private fun syncKeyframeInspector() {
+        val clip = project.selectedClip
+        if (clip == null) {
+            binding.tvKeyframeClipTitle.text = "No Clip"
+            return
+        }
+        binding.tvKeyframeClipTitle.text = clip.name
+        val st = KeyframeInterpolator.evaluate(clip, project.currentPlayheadFrame)
+        val kf = clip.findKeyframeAt(project.currentPlayheadFrame)
+        if (kf != null) {
+            currentEasing = kf.easing
+        }
+
+        isUpdatingKeyframeSliders = true
+        binding.tvTransformPos.text = "Drag stage to Move (X: ${st.x.toInt()}, Y: ${st.y.toInt()})"
+        val scalePct = (st.scale * 100).toInt().coerceIn(10, 300)
+        binding.seekKfScale.progress = scalePct
+        binding.tvKfScaleValue.text = "$scalePct%"
+
+        val rotDeg = st.rotation.toInt().coerceIn(-180, 180)
+        binding.seekKfRotation.progress = rotDeg + 180
+        binding.tvKfRotValue.text = "${rotDeg}°"
+
+        val opPct = (st.opacity * 100).toInt().coerceIn(0, 100)
+        binding.seekKfOpacity.progress = opPct
+        binding.tvKfOpacityValue.text = "$opPct%"
+
+        binding.btnKfEasing.text = currentEasing.label
+        if (kf != null) {
+            binding.btnToggleKeyframe.text = "◆ Remove"
+            binding.btnToggleKeyframe.setBackgroundResource(R.drawable.bg_keyframe_pill_active)
+            binding.btnToggleKeyframe.setTextColor(Color.parseColor("#111116"))
+        } else {
+            binding.btnToggleKeyframe.text = "◆ + Key"
+            binding.btnToggleKeyframe.setBackgroundResource(R.drawable.bg_tool_pill)
+            binding.btnToggleKeyframe.setTextColor(ContextCompat.getColor(this, R.color.text_primary))
+        }
+        isUpdatingKeyframeSliders = false
     }
 
     private fun setupLayersPanel() {
         layersAdapter = LayersAdapter(
-            layersProvider = { project.currentFrame.layers },
-            activeIndexProvider = { project.currentFrame.activeLayerIndex },
+            layersProvider = { project.activeDrawingFrame?.layers ?: emptyList() },
+            activeIndexProvider = { project.activeDrawingFrame?.activeLayerIndex ?: 0 },
             onLayerSelected = { actualIndex ->
-                project.currentFrame.activeLayerIndex = actualIndex
+                val frame = project.activeDrawingFrame ?: return@LayersAdapter
+                frame.activeLayerIndex = actualIndex
                 layersAdapter.notifyDataSetChanged()
                 syncActiveLayerInspector()
                 updateUndoRedoTint()
                 binding.stageSurfaceView.invalidateStageCache()
             },
             onToggleVisibility = { actualIndex ->
-                val layer = project.currentFrame.layers[actualIndex]
+                val frame = project.activeDrawingFrame ?: return@LayersAdapter
+                val layer = frame.layers[actualIndex]
                 layer.isVisible = !layer.isVisible
                 layersAdapter.notifyDataSetChanged()
-                refreshCurrentThumbnails()
                 binding.stageSurfaceView.invalidateStageCache()
             }
         )
@@ -163,13 +376,11 @@ class MainActivity : AppCompatActivity() {
             adapter = layersAdapter
         }
 
-        binding.btnCloseLayers.setOnClickListener {
-            toggleLayersPanel(false)
-        }
+        binding.btnCloseLayers.setOnClickListener { toggleLayersPanel(false) }
 
         binding.btnAddLayer.setOnClickListener {
-            if (playbackEngine.isPlaying) stopPlayback()
-            val newLayer = project.currentFrame.addLayer()
+            val frame = project.activeDrawingFrame ?: return@setOnClickListener
+            val newLayer = frame.addLayer()
             newLayer.thumbnail = binding.stageSurfaceView.generateLayerThumbnailFor(newLayer)
             layersAdapter.notifyDataSetChanged()
             syncActiveLayerInspector()
@@ -178,63 +389,55 @@ class MainActivity : AppCompatActivity() {
         }
 
         binding.btnDuplicateLayer.setOnClickListener {
-            if (playbackEngine.isPlaying) stopPlayback()
-            val dup = project.currentFrame.duplicateActiveLayer()
+            val frame = project.activeDrawingFrame ?: return@setOnClickListener
+            val dup = frame.duplicateActiveLayer()
             dup.thumbnail = binding.stageSurfaceView.generateLayerThumbnailFor(dup)
             layersAdapter.notifyDataSetChanged()
             syncActiveLayerInspector()
-            refreshCurrentThumbnails()
             binding.stageSurfaceView.invalidateStageCache()
         }
 
         binding.btnLayerUp.setOnClickListener {
-            if (project.currentFrame.moveActiveLayerUp()) {
+            if (project.activeDrawingFrame?.moveActiveLayerUp() == true) {
                 layersAdapter.notifyDataSetChanged()
-                refreshCurrentThumbnails()
                 binding.stageSurfaceView.invalidateStageCache()
             }
         }
 
         binding.btnLayerDown.setOnClickListener {
-            if (project.currentFrame.moveActiveLayerDown()) {
+            if (project.activeDrawingFrame?.moveActiveLayerDown() == true) {
                 layersAdapter.notifyDataSetChanged()
-                refreshCurrentThumbnails()
                 binding.stageSurfaceView.invalidateStageCache()
             }
         }
 
         binding.btnMergeDown.setOnClickListener {
-            if (project.currentFrame.mergeActiveLayerDown()) {
+            if (project.activeDrawingFrame?.mergeActiveLayerDown() == true) {
                 layersAdapter.notifyDataSetChanged()
                 syncActiveLayerInspector()
-                refreshCurrentThumbnails()
                 updateUndoRedoTint()
                 binding.stageSurfaceView.invalidateStageCache()
                 Toast.makeText(this, "Merged down", Toast.LENGTH_SHORT).show()
-            } else {
-                Toast.makeText(this, "No layer below to merge", Toast.LENGTH_SHORT).show()
             }
         }
 
         binding.btnDeleteLayer.setOnClickListener {
-            val frame = project.currentFrame
+            val frame = project.activeDrawingFrame ?: return@setOnClickListener
             if (frame.layers.size <= 1) {
                 val layer = frame.activeLayer
                 layer.actions.clear()
                 undoManager.clearKey(undoManager.keyFor(frame.id, layer.id))
-                refreshCurrentThumbnails()
+                refreshActiveLayerThumbnail()
                 binding.stageSurfaceView.invalidateStageCache()
                 updateUndoRedoTint()
                 Toast.makeText(this, "Layer cleared", Toast.LENGTH_SHORT).show()
                 return@setOnClickListener
             }
-
             val removed = frame.layers.removeAt(frame.activeLayerIndex)
             undoManager.clearKey(undoManager.keyFor(frame.id, removed.id))
             frame.activeLayerIndex = (frame.activeLayerIndex - 1).coerceAtLeast(0)
             layersAdapter.notifyDataSetChanged()
             syncActiveLayerInspector()
-            refreshCurrentThumbnails()
             updateUndoRedoTint()
             binding.stageSurfaceView.invalidateStageCache()
         }
@@ -242,31 +445,27 @@ class MainActivity : AppCompatActivity() {
         binding.seekLayerOpacity.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
                 if (!fromUser) return
-                val layer = project.currentFrame.activeLayer
+                val layer = project.activeDrawingFrame?.activeLayer ?: return
                 layer.opacity = progress / 100f
                 binding.tvLayerOpacityValue.text = "$progress%"
                 layersAdapter.notifyDataSetChanged()
                 binding.stageSurfaceView.invalidateStageCache()
             }
             override fun onStartTrackingTouch(seekBar: SeekBar?) {}
-            override fun onStopTrackingTouch(seekBar: SeekBar?) {
-                refreshCurrentThumbnails()
-            }
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {}
         })
 
         binding.btnBlendMode.setOnClickListener {
-            val layer = project.currentFrame.activeLayer
+            val layer = project.activeDrawingFrame?.activeLayer ?: return@setOnClickListener
             val modes = LayerBlendMode.entries
-            val nextIdx = (modes.indexOf(layer.blendMode) + 1) % modes.size
-            layer.blendMode = modes[nextIdx]
+            layer.blendMode = modes[(modes.indexOf(layer.blendMode) + 1) % modes.size]
             syncActiveLayerInspector()
             layersAdapter.notifyDataSetChanged()
-            refreshCurrentThumbnails()
             binding.stageSurfaceView.invalidateStageCache()
         }
 
         binding.btnAlphaLock.setOnClickListener {
-            val layer = project.currentFrame.activeLayer
+            val layer = project.activeDrawingFrame?.activeLayer ?: return@setOnClickListener
             layer.isAlphaLocked = !layer.isAlphaLocked
             syncActiveLayerInspector()
             layersAdapter.notifyDataSetChanged()
@@ -274,19 +473,23 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun toggleLayersPanel(show: Boolean) {
+        if (show && project.activeDrawingFrame == null) {
+            Toast.makeText(this, "Select a Drawing clip under the playhead for Layers", Toast.LENGTH_SHORT).show()
+            return
+        }
         isLayersPanelVisible = show
         binding.layersPanel.visibility = if (show) View.VISIBLE else View.GONE
         val tint = if (show) R.color.icon_active else R.color.icon_inactive
         binding.btnLayers.imageTintList = ColorStateList.valueOf(ContextCompat.getColor(this, tint))
         if (show) {
-            refreshAllLayerThumbnailsInCurrentFrame()
+            refreshAllLayerThumbnails()
             layersAdapter.notifyDataSetChanged()
             syncActiveLayerInspector()
         }
     }
 
     private fun syncActiveLayerInspector() {
-        val layer = project.currentFrame.activeLayer
+        val layer = project.activeDrawingFrame?.activeLayer ?: return
         val pct = (layer.opacity * 100).toInt()
         binding.seekLayerOpacity.progress = pct
         binding.tvLayerOpacityValue.text = "$pct%"
@@ -303,9 +506,7 @@ class MainActivity : AppCompatActivity() {
             binding.tvFpsBadge.text = "${project.fps} FPS"
         }
 
-        binding.btnResetView.setOnClickListener {
-            binding.stageSurfaceView.resetView()
-        }
+        binding.btnResetView.setOnClickListener { binding.stageSurfaceView.resetView() }
 
         binding.btnBrush.setOnClickListener {
             if (binding.stageSurfaceView.brushSettings.toolType == ToolType.BRUSH) {
@@ -316,9 +517,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        binding.tvBrushPresetChip.setOnClickListener {
-            openBrushLibrary()
-        }
+        binding.tvBrushPresetChip.setOnClickListener { openBrushLibrary() }
 
         binding.btnEraser.setOnClickListener {
             binding.stageSurfaceView.brushSettings.toolType = ToolType.ERASER
@@ -335,15 +534,16 @@ class MainActivity : AppCompatActivity() {
             updateToolIcons()
         }
 
+        binding.btnTransform.setOnClickListener {
+            binding.stageSurfaceView.brushSettings.toolType = ToolType.TRANSFORM
+            updateToolIcons()
+            syncKeyframeInspector()
+        }
+
         binding.btnColorSwatch.setOnClickListener {
-            ColorPickerDialog(
-                this,
-                binding.stageSurfaceView.brushSettings.color
-            ) { newColor ->
+            ColorPickerDialog(this, binding.stageSurfaceView.brushSettings.color) { newColor ->
                 binding.stageSurfaceView.brushSettings.color = newColor
-                if (binding.stageSurfaceView.brushSettings.toolType == ToolType.ERASER ||
-                    binding.stageSurfaceView.brushSettings.toolType == ToolType.EYEDROPPER
-                ) {
+                if (binding.stageSurfaceView.brushSettings.toolType != ToolType.FILL) {
                     binding.stageSurfaceView.brushSettings.toolType = ToolType.BRUSH
                 }
                 updateSwatchColor(newColor)
@@ -354,9 +554,7 @@ class MainActivity : AppCompatActivity() {
         binding.btnUndo.setOnClickListener { performUndo() }
         binding.btnRedo.setOnClickListener { performRedo() }
 
-        binding.btnLayers.setOnClickListener {
-            toggleLayersPanel(!isLayersPanelVisible)
-        }
+        binding.btnLayers.setOnClickListener { toggleLayersPanel(!isLayersPanelVisible) }
 
         binding.btnOnionSkin.setOnClickListener {
             val enabled = !binding.stageSurfaceView.onionSkinEnabled
@@ -375,10 +573,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun openBrushLibrary() {
-        BrushLibraryDialog(
-            this,
-            binding.stageSurfaceView.brushSettings.preset
-        ) { selectedPreset ->
+        BrushLibraryDialog(this, binding.stageSurfaceView.brushSettings.preset) { selectedPreset ->
             binding.stageSurfaceView.brushSettings.preset = selectedPreset
             binding.stageSurfaceView.brushSettings.toolType = ToolType.BRUSH
             updateBrushPresetChip()
@@ -388,24 +583,24 @@ class MainActivity : AppCompatActivity() {
 
     private fun performUndo() {
         if (playbackEngine.isPlaying) stopPlayback()
-        val frame = project.currentFrame
+        val frame = project.activeDrawingFrame ?: return
         val layer = frame.activeLayer
         val key = undoManager.keyFor(frame.id, layer.id)
         if (undoManager.undo(key, layer.actions)) {
             binding.stageSurfaceView.invalidateStageCache()
-            refreshCurrentThumbnails()
+            refreshActiveLayerThumbnail()
             updateUndoRedoTint()
         }
     }
 
     private fun performRedo() {
         if (playbackEngine.isPlaying) stopPlayback()
-        val frame = project.currentFrame
+        val frame = project.activeDrawingFrame ?: return
         val layer = frame.activeLayer
         val key = undoManager.keyFor(frame.id, layer.id)
         if (undoManager.redo(key, layer.actions)) {
             binding.stageSurfaceView.invalidateStageCache()
-            refreshCurrentThumbnails()
+            refreshActiveLayerThumbnail()
             updateUndoRedoTint()
         }
     }
@@ -434,17 +629,13 @@ class MainActivity : AppCompatActivity() {
 
     private fun setupPlayback() {
         playbackEngine = PlaybackEngine(lifecycleScope) {
-            if (project.frames.size > 1) {
-                val next = (project.currentFrameIndex + 1) % project.frames.size
-                selectFrame(next, scrollTimeline = true)
-            }
+            val total = project.totalFrames.coerceAtLeast(1)
+            project.currentPlayheadFrame = (project.currentPlayheadFrame + 1) % total
+            binding.multiTrackTimelineView.ensurePlayheadVisible()
+            onPlayheadUpdated()
         }
 
         binding.btnPlayPause.setOnClickListener {
-            if (project.frames.size <= 1) {
-                Toast.makeText(this, "Add more frames to play", Toast.LENGTH_SHORT).show()
-                return@setOnClickListener
-            }
             val nowPlaying = playbackEngine.toggle { project.fps }
             binding.stageSurfaceView.isPlaying = nowPlaying
             binding.btnPlayPause.setImageResource(
@@ -461,43 +652,37 @@ class MainActivity : AppCompatActivity() {
         binding.stageSurfaceView.invalidateStageCache()
     }
 
-    private fun selectFrame(index: Int, scrollTimeline: Boolean = false) {
-        project.currentFrameIndex = index.coerceIn(0, project.frames.lastIndex)
-        timelineAdapter.selectedIndex = project.currentFrameIndex
-        if (scrollTimeline) {
-            binding.rvTimelineFrames.scrollToPosition(project.currentFrameIndex)
-        }
+    private fun onPlayheadUpdated() {
         updateFrameCounter()
         updateUndoRedoTint()
+        syncKeyframeInspector()
         if (isLayersPanelVisible) {
-            refreshAllLayerThumbnailsInCurrentFrame()
-            layersAdapter.notifyDataSetChanged()
-            syncActiveLayerInspector()
+            if (project.activeDrawingFrame == null) {
+                toggleLayersPanel(false)
+            } else {
+                refreshAllLayerThumbnails()
+                layersAdapter.notifyDataSetChanged()
+                syncActiveLayerInspector()
+            }
         }
         binding.stageSurfaceView.invalidateStageCache()
     }
 
-    private fun refreshCurrentThumbnails() {
-        val idx = project.currentFrameIndex
-        val frame = project.frames[idx]
-        frame.thumbnail = binding.stageSurfaceView.generateThumbnailFor(frame)
-        timelineAdapter.notifyItemChanged(idx)
-
-        val layer = frame.activeLayer
+    private fun refreshActiveLayerThumbnail() {
+        val layer = project.activeDrawingFrame?.activeLayer ?: return
         layer.thumbnail = binding.stageSurfaceView.generateLayerThumbnailFor(layer)
-        if (isLayersPanelVisible) {
-            layersAdapter.notifyDataSetChanged()
-        }
+        if (isLayersPanelVisible) layersAdapter.notifyDataSetChanged()
     }
 
-    private fun refreshAllLayerThumbnailsInCurrentFrame() {
-        for (layer in project.currentFrame.layers) {
+    private fun refreshAllLayerThumbnails() {
+        val frame = project.activeDrawingFrame ?: return
+        for (layer in frame.layers) {
             layer.thumbnail = binding.stageSurfaceView.generateLayerThumbnailFor(layer)
         }
     }
 
     private fun updateFrameCounter() {
-        binding.tvFrameCounter.text = "Frame ${project.currentFrameIndex + 1} / ${project.frames.size}"
+        binding.tvFrameCounter.text = "F ${project.currentPlayheadFrame + 1} / ${project.totalFrames}"
     }
 
     private fun updateBrushPresetChip() {
@@ -521,16 +706,28 @@ class MainActivity : AppCompatActivity() {
         binding.btnEraser.imageTintList = ColorStateList.valueOf(if (tool == ToolType.ERASER) active else inactive)
         binding.btnFill.imageTintList = ColorStateList.valueOf(if (tool == ToolType.FILL) active else inactive)
         binding.btnEyedropper.imageTintList = ColorStateList.valueOf(if (tool == ToolType.EYEDROPPER) active else inactive)
+        binding.btnTransform.imageTintList = ColorStateList.valueOf(if (tool == ToolType.TRANSFORM) active else inactive)
+
+        // Toggle left floating panel between Brush Controls and Transform/Keyframe Inspector
+        val isTransform = tool == ToolType.TRANSFORM
+        binding.brushControlPanel.visibility = if (isTransform) View.GONE else View.VISIBLE
+        binding.keyframePanel.visibility = if (isTransform) View.VISIBLE else View.GONE
+        binding.stageSurfaceView.invalidateStageCache()
     }
 
     private fun updateUndoRedoTint() {
-        val frame = project.currentFrame
+        val frame = project.activeDrawingFrame
+        val enabledColor = ContextCompat.getColor(this, R.color.text_primary)
+        val disabledColor = Color.parseColor("#555566")
+        if (frame == null) {
+            binding.btnUndo.imageTintList = ColorStateList.valueOf(disabledColor)
+            binding.btnRedo.imageTintList = ColorStateList.valueOf(disabledColor)
+            return
+        }
         val layer = frame.activeLayer
         val key = undoManager.keyFor(frame.id, layer.id)
         val canUndo = undoManager.canUndo(layer.actions.size)
         val canRedo = undoManager.canRedo(key)
-        val enabledColor = ContextCompat.getColor(this, R.color.text_primary)
-        val disabledColor = Color.parseColor("#555566")
         binding.btnUndo.imageTintList = ColorStateList.valueOf(if (canUndo) enabledColor else disabledColor)
         binding.btnRedo.imageTintList = ColorStateList.valueOf(if (canRedo) enabledColor else disabledColor)
     }

@@ -7,7 +7,8 @@ enum class ToolType {
     BRUSH,
     ERASER,
     FILL,
-    EYEDROPPER
+    EYEDROPPER,
+    TRANSFORM
 }
 
 enum class BrushPreset(val label: String, val subtitle: String) {

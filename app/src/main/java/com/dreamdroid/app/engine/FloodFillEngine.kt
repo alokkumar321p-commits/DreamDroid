@@ -6,9 +6,6 @@ import kotlin.math.abs
 
 object FloodFillEngine {
 
-    /**
-     * Fast scanline flood fill returning a transparent Bitmap containing only the filled pixels.
-     */
     fun computeFillBitmap(
         sourceLayerBitmap: Bitmap,
         startX: Int,
@@ -49,23 +46,17 @@ object FloodFillEngine {
             val c = srcPixels[idx]
             val a = Color.alpha(c)
             if (alphaLock && a == 0) return false
-            if (targetA == 0) {
-                return a <= tolerance
-            }
+            if (targetA == 0) return a <= tolerance
             return abs(a - targetA) <= tolerance &&
                 abs(Color.red(c) - targetR) <= tolerance &&
                 abs(Color.green(c) - targetG) <= tolerance &&
                 abs(Color.blue(c) - targetB) <= tolerance
         }
 
-        // Primitive IntArray stack (x, y pairs) for zero-GC speed
         var stack = IntArray(4096)
         var sp = 0
-
         fun push(x: Int, y: Int) {
-            if (sp + 2 >= stack.size) {
-                stack = stack.copyOf(stack.size * 2)
-            }
+            if (sp + 2 >= stack.size) stack = stack.copyOf(stack.size * 2)
             stack[sp++] = x
             stack[sp++] = y
         }
@@ -79,13 +70,9 @@ object FloodFillEngine {
             val rowOffset = y * w
 
             var lx = x
-            while (lx > 0 && matches(rowOffset + lx - 1)) {
-                lx--
-            }
+            while (lx > 0 && matches(rowOffset + lx - 1)) lx--
             var rx = x
-            while (rx < w - 1 && matches(rowOffset + rx + 1)) {
-                rx++
-            }
+            while (rx < w - 1 && matches(rowOffset + rx + 1)) rx++
 
             var spanAbove = false
             var spanBelow = false
@@ -106,7 +93,6 @@ object FloodFillEngine {
                         spanAbove = false
                     }
                 }
-
                 if (y < h - 1) {
                     val downMatch = matches((y + 1) * w + cx)
                     if (!spanBelow && downMatch) {
@@ -120,7 +106,6 @@ object FloodFillEngine {
         }
 
         if (filledCount == 0) return null
-
         val result = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         result.setPixels(outPixels, 0, w, 0, 0, w, h)
         return result

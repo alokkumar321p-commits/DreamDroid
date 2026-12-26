@@ -5,6 +5,7 @@
     <string name="tool_eraser">Eraser</string>
     <string name="tool_fill">Fill</string>
     <string name="tool_eyedropper">Eyedropper</string>
+    <string name="tool_transform">Transform</string>
     <string name="tool_layers">Layers</string>
     <string name="tool_undo">Undo</string>
     <string name="tool_redo">Redo</string>
@@ -13,9 +14,6 @@
     <string name="tool_timeline">Toggle Timeline</string>
     <string name="tool_color">Color</string>
     <string name="action_play">Play</string>
-    <string name="action_add_frame">Add Frame</string>
-    <string name="action_dup_frame">Duplicate</string>
-    <string name="action_del_frame">Delete Frame</string>
     <string name="size_label">Size</string>
     <string name="opacity_label">Opacity</string>
 </resources>
