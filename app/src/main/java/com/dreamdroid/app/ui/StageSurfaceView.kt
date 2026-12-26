@@ -2,20 +2,21 @@ package com.dreamdroid.app.ui
 
 import android.content.Context
 import android.graphics.*
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.util.AttributeSet
 import android.view.Choreographer
 import android.view.MotionEvent
 import android.view.SurfaceHolder
 import android.view.SurfaceView
-import com.dreamdroid.app.engine.DrawingEngine
-import com.dreamdroid.app.engine.FloodFillEngine
-import com.dreamdroid.app.engine.KeyframeInterpolator
-import com.dreamdroid.app.engine.PerformingEngine
+import com.dreamdroid.app.engine.*
 import com.dreamdroid.app.model.*
 import com.dreamdroid.app.util.CanvasTransform
 import kotlin.math.atan2
+import kotlin.math.cos
 import kotlin.math.hypot
+import kotlin.math.sin
 
 class StageSurfaceView @JvmOverloads constructor(
     context: Context,
@@ -34,6 +35,7 @@ class StageSurfaceView @JvmOverloads constructor(
     var onThreeFingerTapRedo: (() -> Unit)? = null
     var onClipDragged: ((Float, Float) -> Unit)? = null
     var onCannotDrawHint: ((String) -> Unit)? = null
+    var onQuickShapeSnapped: ((String) -> Unit)? = null
 
     // Live Performing callbacks
     var onPerformTouchStart: ((TransformState) -> Unit)? = null
@@ -46,9 +48,28 @@ class StageSurfaceView @JvmOverloads constructor(
     private var hasInitialFit = false
 
     private var activeStroke: Stroke? = null
+    private var activeQuickShape: ShapeAction? = null
     private var lastVelocity = 0f
 
-    // Direct clip drag state (Transform & Perform modes)
+    // StreamLine smoothed cursor
+    private var smoothX = 0f
+    private var smoothY = 0f
+
+    // QuickShape Hold-to-Snap timer (Procreate signature feature!)
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val quickShapeHoldRunnable = Runnable {
+        val stroke = activeStroke ?: return@Runnable
+        if (touchMode == TouchMode.DRAW && brushSettings.quickShapeEnabled && stroke.toolType == ToolType.BRUSH) {
+            val detected = QuickShapeDetector.detect(stroke)
+            if (detected != null) {
+                activeQuickShape = detected
+                onQuickShapeSnapped?.invoke(detected.shapeType.name)
+                requestRender()
+            }
+        }
+    }
+
+    // Direct clip drag state
     private var dragStartStageX = 0f
     private var dragStartStageY = 0f
     private var dragInitialState = TransformState()
@@ -99,7 +120,7 @@ class StageSurfaceView @JvmOverloads constructor(
     fun initProject(proj: AnimationProject) {
         project = proj
         drawingEngine?.release()
-        drawingEngine = DrawingEngine(proj.canvasWidth, proj.canvasHeight)
+        drawingEngine = DrawingEngine(proj.canvasWidth, proj.canvasHeight, maxBufferEdge = 1920)
         if (width > 0 && height > 0) {
             transform.fitStageToView(width, height, proj.canvasWidth, proj.canvasHeight)
             hasInitialFit = true
@@ -124,7 +145,7 @@ class StageSurfaceView @JvmOverloads constructor(
     override fun surfaceCreated(holder: SurfaceHolder) {
         isSurfaceReady = true
         if (drawingEngine == null) {
-            drawingEngine = DrawingEngine(project.canvasWidth, project.canvasHeight)
+            drawingEngine = DrawingEngine(project.canvasWidth, project.canvasHeight, maxBufferEdge = 1920)
         }
         if (!hasInitialFit && width > 0 && height > 0) {
             transform.fitStageToView(width, height, project.canvasWidth, project.canvasHeight)
@@ -144,6 +165,7 @@ class StageSurfaceView @JvmOverloads constructor(
     override fun surfaceDestroyed(holder: SurfaceHolder) {
         isSurfaceReady = false
         Choreographer.getInstance().removeFrameCallback(frameCallback)
+        mainHandler.removeCallbacks(quickShapeHoldRunnable)
         renderScheduled = false
     }
 
@@ -183,7 +205,9 @@ class StageSurfaceView @JvmOverloads constructor(
                     project = project,
                     showOnion = showOnion,
                     activeStroke = activeStroke,
+                    activePreviewShape = activeQuickShape,
                     showTransformOverlay = showOverlay,
+                    showGuides = !isPlaying,
                     performTrail = if (perf?.isRecording == true) perf.motionTrail else null
                 )
                 canvas.restore()
@@ -223,15 +247,11 @@ class StageSurfaceView @JvmOverloads constructor(
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
         val perf = performingEngine
-
-        // 1. LIVE PERFORMING MODE TOUCH HANDLING
         if (perf != null && perf.isArmed) {
             return handlePerformTouchEvent(event, perf)
         }
 
-        if (isPlaying && event.pointerCount < 2) {
-            return true
-        }
+        if (isPlaying && event.pointerCount < 2) return true
 
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
@@ -278,7 +298,9 @@ class StageSurfaceView @JvmOverloads constructor(
             MotionEvent.ACTION_POINTER_DOWN -> {
                 maxPointersInGesture = maxOf(maxPointersInGesture, event.pointerCount)
                 if (event.pointerCount >= 2 && touchMode != TouchMode.GESTURE) {
+                    mainHandler.removeCallbacks(quickShapeHoldRunnable)
                     activeStroke = null
+                    activeQuickShape = null
                     touchMode = TouchMode.GESTURE
                     gesturePointerId0 = event.getPointerId(0)
                     gesturePointerId1 = event.getPointerId(1)
@@ -321,15 +343,23 @@ class StageSurfaceView @JvmOverloads constructor(
                     val newY = dragInitialState.y + (st.y - dragStartStageY)
                     onClipDragged?.invoke(newX, newY)
                 } else if (touchMode == TouchMode.DRAW && event.pointerCount == 1) {
-                    for (h in 0 until event.historySize) {
-                        addPointToStroke(
-                            event.getHistoricalX(h),
-                            event.getHistoricalY(h),
-                            event.getHistoricalEventTime(h)
-                        )
+                    if (activeQuickShape != null) {
+                        // Allow adjusting QuickShape endpoint while holding!
+                        val pt = screenToActiveClipLocal(event.x, event.y)
+                        val qs = activeQuickShape!!
+                        activeQuickShape = qs.copy(x2 = pt.x, y2 = pt.y)
+                        requestRender()
+                    } else {
+                        for (h in 0 until event.historySize) {
+                            addPointToStroke(
+                                event.getHistoricalX(h),
+                                event.getHistoricalY(h),
+                                event.getHistoricalEventTime(h)
+                            )
+                        }
+                        addPointToStroke(event.x, event.y, event.eventTime)
+                        requestRender()
                     }
-                    addPointToStroke(event.x, event.y, event.eventTime)
-                    requestRender()
                 } else if (brushSettings.toolType == ToolType.EYEDROPPER && event.pointerCount == 1) {
                     sampleColorAtScreen(event.x, event.y)
                 }
@@ -346,13 +376,11 @@ class StageSurfaceView @JvmOverloads constructor(
             }
 
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                mainHandler.removeCallbacks(quickShapeHoldRunnable)
                 val duration = SystemClock.uptimeMillis() - gestureStartTime
                 if (touchMode == TouchMode.GESTURE && duration < 260L && gestureTotalMovement < 32f) {
-                    if (maxPointersInGesture == 2) {
-                        onTwoFingerTapUndo?.invoke()
-                    } else if (maxPointersInGesture >= 3) {
-                        onThreeFingerTapRedo?.invoke()
-                    }
+                    if (maxPointersInGesture == 2) onTwoFingerTapUndo?.invoke()
+                    else if (maxPointersInGesture >= 3) onThreeFingerTapRedo?.invoke()
                 } else if (touchMode == TouchMode.DRAW) {
                     finishStroke()
                 }
@@ -433,7 +461,6 @@ class StageSurfaceView @JvmOverloads constructor(
 
             MotionEvent.ACTION_POINTER_UP -> {
                 if (touchMode == TouchMode.PERFORM_2F && event.pointerCount == 2) {
-                    // Seamlessly hand back to 1-finger drag on the remaining finger
                     val remainingIdx = if (event.actionIndex == 0) 1 else 0
                     val st = transform.screenToStage(event.getX(remainingIdx), event.getY(remainingIdx))
                     dragStartStageX = st.x
@@ -463,11 +490,12 @@ class StageSurfaceView @JvmOverloads constructor(
         if (!layer.isVisible) return
 
         val pt = screenToActiveClipLocal(screenX, screenY)
+        val bScale = engine.getBufferScale()
         val layerBmp = engine.renderSingleLayerToBitmap(layer)
         val filledBmp = FloodFillEngine.computeFillBitmap(
             sourceLayerBitmap = layerBmp,
-            startX = pt.x.toInt(),
-            startY = pt.y.toInt(),
+            startX = (pt.x * bScale).toInt(),
+            startY = (pt.y * bScale).toInt(),
             fillColor = brushSettings.color,
             opacity = brushSettings.opacity,
             alphaLock = layer.isAlphaLocked
@@ -493,7 +521,11 @@ class StageSurfaceView @JvmOverloads constructor(
         if (!layer.isVisible) return
 
         val pt = screenToActiveClipLocal(screenX, screenY)
+        smoothX = pt.x
+        smoothY = pt.y
         lastVelocity = 0f
+        activeQuickShape = null
+
         val stroke = Stroke(
             toolType = brushSettings.toolType,
             preset = brushSettings.preset,
@@ -507,25 +539,29 @@ class StageSurfaceView @JvmOverloads constructor(
         } else {
             brushSettings.baseSize * 0.85f
         }
-        stroke.points.add(
-            StrokePoint(
-                x = pt.x,
-                y = pt.y,
-                width = startWidth,
-                timestamp = SystemClock.uptimeMillis()
-            )
-        )
+        stroke.points.add(StrokePoint(pt.x, pt.y, startWidth, SystemClock.uptimeMillis()))
         activeStroke = stroke
         requestRender()
     }
 
     private fun addPointToStroke(screenX: Float, screenY: Float, timestamp: Long) {
         val stroke = activeStroke ?: return
-        val pt = screenToActiveClipLocal(screenX, screenY)
+        val rawPt = screenToActiveClipLocal(screenX, screenY)
         val last = stroke.points.lastOrNull() ?: return
 
-        val dist = hypot((pt.x - last.x).toDouble(), (pt.y - last.y).toDouble()).toFloat()
+        // StreamLine smoothing (0.0 = raw, 1.0 = ultra smooth)
+        val factorSmooth = (1.0f - brushSettings.streamline * 0.78f).coerceIn(0.18f, 1.0f)
+        smoothX += (rawPt.x - smoothX) * factorSmooth
+        smoothY += (rawPt.y - smoothY) * factorSmooth
+
+        val dist = hypot((smoothX - last.x).toDouble(), (smoothY - last.y).toDouble()).toFloat()
         if (dist < 1.5f) return
+
+        // Reset QuickShape hold timer whenever finger is moving
+        if (brushSettings.quickShapeEnabled && stroke.toolType == ToolType.BRUSH) {
+            mainHandler.removeCallbacks(quickShapeHoldRunnable)
+            mainHandler.postDelayed(quickShapeHoldRunnable, 460L)
+        }
 
         val dt = (timestamp - last.timestamp).coerceAtLeast(1L).toFloat()
         val velocity = dist / dt
@@ -533,9 +569,15 @@ class StageSurfaceView @JvmOverloads constructor(
 
         val width = when {
             stroke.toolType == ToolType.ERASER -> stroke.baseSize
-            stroke.preset == BrushPreset.MONOLINE -> stroke.baseSize
-            stroke.preset == BrushPreset.AIRBRUSH -> stroke.baseSize * 1.15f
+            stroke.preset == BrushPreset.MONOLINE || stroke.preset == BrushPreset.DASHED -> stroke.baseSize
+            stroke.preset == BrushPreset.AIRBRUSH || stroke.preset == BrushPreset.SMUDGE -> stroke.baseSize * 1.15f
             stroke.preset == BrushPreset.MARKER -> stroke.baseSize * 1.1f
+            stroke.preset == BrushPreset.CALLIGRAPHY -> {
+                val dx = smoothX - last.x
+                val dy = smoothY - last.y
+                val angleFactor = kotlin.math.abs(sin(atan2(dy.toDouble(), dx.toDouble()) - 0.785)).toFloat()
+                (stroke.baseSize * (0.28f + 0.88f * angleFactor)).coerceAtLeast(2f)
+            }
             stroke.preset == BrushPreset.PENCIL -> {
                 val factor = (1.0f - (lastVelocity * 0.14f)).coerceIn(0.55f, 1.0f)
                 (stroke.baseSize * 0.55f * factor).coerceAtLeast(2f)
@@ -546,22 +588,82 @@ class StageSurfaceView @JvmOverloads constructor(
             }
         }
 
-        stroke.points.add(StrokePoint(pt.x, pt.y, width, timestamp))
+        stroke.points.add(StrokePoint(smoothX, smoothY, width, timestamp))
     }
 
     private fun finishStroke() {
-        val stroke = activeStroke ?: return
+        val qs = activeQuickShape
+        val stroke = activeStroke
+        activeQuickShape = null
         activeStroke = null
-        val frame = project.activeDrawingFrame
-        if (frame != null && stroke.points.isNotEmpty()) {
-            frame.activeLayer.actions.add(stroke)
-            onActionFinished?.invoke(stroke)
+
+        val frame = project.activeDrawingFrame ?: return
+        val layer = frame.activeLayer
+
+        if (qs != null) {
+            layer.actions.add(qs)
+            onActionFinished?.invoke(qs)
+            invalidateStageCache()
+            return
+        }
+
+        if (stroke != null && stroke.points.isNotEmpty()) {
+            val generated = expandSymmetryStrokes(stroke, project.symmetryMode)
+            for (s in generated) {
+                layer.actions.add(s)
+                onActionFinished?.invoke(s)
+            }
         }
         invalidateStageCache()
     }
 
+    private fun expandSymmetryStrokes(stroke: Stroke, mode: SymmetryMode): List<Stroke> {
+        if (mode == SymmetryMode.OFF || mode == SymmetryMode.GRID) return listOf(stroke)
+        val w = project.canvasWidth.toFloat()
+        val h = project.canvasHeight.toFloat()
+        val cx = w * 0.5f
+        val cy = h * 0.5f
+
+        fun mirrorStroke(transformPt: (StrokePoint) -> StrokePoint): Stroke {
+            return stroke.copy(points = stroke.points.map(transformPt).toMutableList())
+        }
+
+        return when (mode) {
+            SymmetryMode.VERTICAL -> listOf(
+                stroke,
+                mirrorStroke { it.copy(x = w - it.x) }
+            )
+            SymmetryMode.HORIZONTAL -> listOf(
+                stroke,
+                mirrorStroke { it.copy(y = h - it.y) }
+            )
+            SymmetryMode.QUADRANT -> listOf(
+                stroke,
+                mirrorStroke { it.copy(x = w - it.x) },
+                mirrorStroke { it.copy(y = h - it.y) },
+                mirrorStroke { it.copy(x = w - it.x, y = h - it.y) }
+            )
+            SymmetryMode.RADIAL -> {
+                val out = mutableListOf<Stroke>()
+                for (i in 0 until 8) {
+                    val rad = Math.toRadians(i * 45.0)
+                    val cosA = cos(rad).toFloat()
+                    val sinA = sin(rad).toFloat()
+                    out.add(mirrorStroke { p ->
+                        val dx = p.x - cx
+                        val dy = p.y - cy
+                        p.copy(x = cx + dx * cosA - dy * sinA, y = cy + dx * sinA + dy * cosA)
+                    })
+                }
+                out
+            }
+            else -> listOf(stroke)
+        }
+    }
+
     fun releaseResources() {
         Choreographer.getInstance().removeFrameCallback(frameCallback)
+        mainHandler.removeCallbacks(quickShapeHoldRunnable)
         drawingEngine?.release()
         drawingEngine = null
     }

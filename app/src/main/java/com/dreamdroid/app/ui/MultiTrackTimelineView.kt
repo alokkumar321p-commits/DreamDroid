@@ -26,7 +26,7 @@ class MultiTrackTimelineView @JvmOverloads constructor(
     private val headerWidth = 76f * density
     private val rulerHeight = 24f * density
     private val trackHeight = 42f * density
-    private val frameWidth = 16f * density
+    private var frameWidth = 16f * density
     private val trimHandleWidth = 14f * density
 
     private var scrollXOffset = 0f
@@ -42,45 +42,38 @@ class MultiTrackTimelineView @JvmOverloads constructor(
     private var initialClipStart = 0
     private var initialClipDuration = 0
 
-    // Paints
     private val bgPaint = Paint().apply { color = Color.parseColor("#14141B") }
     private val headerBgPaint = Paint().apply { color = Color.parseColor("#1C1C26") }
     private val rulerBgPaint = Paint().apply { color = Color.parseColor("#191922") }
     private val laneAltPaint = Paint().apply { color = Color.parseColor("#181822") }
-    private val gridPaint = Paint().apply {
-        color = Color.parseColor("#262634")
-        strokeWidth = 1f * density
-    }
-    private val dividerPaint = Paint().apply {
-        color = Color.parseColor("#2E2E3A")
-        strokeWidth = 1f * density
-    }
-    private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#D1D5DB")
-        textSize = 10f * density
-    }
-    private val clipTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.WHITE
-        textSize = 10f * density
-        typeface = Typeface.DEFAULT_BOLD
-    }
+    private val gridPaint = Paint().apply { color = Color.parseColor("#262634"); strokeWidth = 1f * density }
+    private val dividerPaint = Paint().apply { color = Color.parseColor("#2E2E3A"); strokeWidth = 1f * density }
+    private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#D1D5DB"); textSize = 10f * density }
+    private val clipTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 10f * density; typeface = Typeface.DEFAULT_BOLD }
+
     private val drawClipPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#3B82F6") }
     private val imageClipPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#14B8A6") }
-    private val selectedBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeWidth = 2.2f * density
-        color = Color.WHITE
-    }
+    private val textClipPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#EC4899") }
+    private val audioClipPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#8B5CF6") }
+    private val wavePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#66FFFFFF"); strokeWidth = 1.5f * density }
+
+    private val selectedBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 2.2f * density; color = Color.WHITE }
     private val handlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#CCFFFFFF") }
     private val keyframePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#F59E0B") }
-    private val playheadPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#EF4444")
-        strokeWidth = 2f * density
-    }
+    private val playheadPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#EF4444"); strokeWidth = 2f * density }
     private val eyeOnPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#3B82F6") }
     private val eyeOffPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#555566") }
-
     private val diamondPath = Path()
+
+    fun zoomIn() {
+        frameWidth = (frameWidth * 1.25f).coerceIn(6f * density, 48f * density)
+        ensurePlayheadVisible()
+    }
+
+    fun zoomOut() {
+        frameWidth = (frameWidth / 1.25f).coerceIn(6f * density, 48f * density)
+        ensurePlayheadVisible()
+    }
 
     fun ensurePlayheadVisible() {
         val px = frameToScreenX(project.currentPlayheadFrame)
@@ -93,10 +86,7 @@ class MultiTrackTimelineView @JvmOverloads constructor(
     }
 
     private fun frameToScreenX(frame: Int): Float = headerWidth + frame * frameWidth - scrollXOffset
-
-    private fun screenXToFrame(sx: Float): Int {
-        return ((sx - headerWidth + scrollXOffset) / frameWidth).roundToInt().coerceAtLeast(0)
-    }
+    private fun screenXToFrame(sx: Float): Int = ((sx - headerWidth + scrollXOffset) / frameWidth).roundToInt().coerceAtLeast(0)
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
@@ -104,11 +94,9 @@ class MultiTrackTimelineView @JvmOverloads constructor(
 
         val totalFrames = maxOf(project.totalFrames + 24, 96)
 
-        // 1. Track Lanes + Clips (clipped to timeline area below ruler & right of header)
         canvas.save()
         canvas.clipRect(headerWidth, rulerHeight, width.toFloat(), height.toFloat())
 
-        // Vertical frame grid every 5 frames
         val firstVisFrame = ((scrollXOffset / frameWidth).toInt() - 1).coerceAtLeast(0)
         val lastVisFrame = (((scrollXOffset + width) / frameWidth).toInt() + 2).coerceAtMost(totalFrames)
         for (f in firstVisFrame..lastVisFrame) {
@@ -118,7 +106,6 @@ class MultiTrackTimelineView @JvmOverloads constructor(
             }
         }
 
-        // Draw tracks (topmost visual track at top of timeline, like Procreate Dreams)
         val trackCount = project.tracks.size
         for (visualRow in 0 until trackCount) {
             val trackIdx = trackCount - 1 - visualRow
@@ -127,40 +114,49 @@ class MultiTrackTimelineView @JvmOverloads constructor(
             val bottom = top + trackHeight
             if (bottom < rulerHeight || top > height) continue
 
-            if (visualRow % 2 == 1) {
-                canvas.drawRect(headerWidth, top, width.toFloat(), bottom, laneAltPaint)
-            }
+            if (visualRow % 2 == 1) canvas.drawRect(headerWidth, top, width.toFloat(), bottom, laneAltPaint)
             canvas.drawLine(headerWidth, bottom, width.toFloat(), bottom, dividerPaint)
 
-            // Draw clips on this track
             for (clip in track.clips) {
                 val cLeft = frameToScreenX(clip.startFrame)
                 val cRight = frameToScreenX(clip.endFrame)
                 if (cRight < headerWidth || cLeft > width) continue
 
                 val rect = RectF(cLeft + 2f, top + 4f * density, cRight - 2f, bottom - 4f * density)
-                val paint = if (clip.type == TrackType.IMAGE) imageClipPaint else drawClipPaint
+                val paint = when (clip.type) {
+                    TrackType.IMAGE -> imageClipPaint
+                    TrackType.TEXT -> textClipPaint
+                    TrackType.AUDIO -> audioClipPaint
+                    TrackType.DRAWING -> drawClipPaint
+                }
                 paint.alpha = if (track.isVisible) 235 else 90
                 canvas.drawRoundRect(rect, 7f * density, 7f * density, paint)
+
+                if (clip.type == TrackType.AUDIO) {
+                    canvas.save()
+                    canvas.clipRect(rect)
+                    val midY = (rect.top + rect.bottom) * 0.5f + 4f * density
+                    val step = 5f * density
+                    var wx = rect.left + 6f * density
+                    var idxWave = 0
+                    while (wx < rect.right - 6f * density) {
+                        val hFrac = ((idxWave * 37 + 13) % 10) / 10f
+                        val barH = (3f + hFrac * 9f) * density
+                        canvas.drawLine(wx, midY - barH * 0.5f, wx, midY + barH * 0.5f, wavePaint)
+                        wx += step
+                        idxWave++
+                    }
+                    canvas.restore()
+                }
 
                 val isSelected = clip.id == project.selectedClipId
                 if (isSelected) {
                     canvas.drawRoundRect(rect, 7f * density, 7f * density, selectedBorderPaint)
-                    // Left & Right trim handles
                     val hPad = 4f * density
-                    canvas.drawRoundRect(
-                        rect.left + 2f * density, rect.top + hPad,
-                        rect.left + 6f * density, rect.bottom - hPad,
-                        2f * density, 2f * density, handlePaint
-                    )
-                    canvas.drawRoundRect(
-                        rect.right - 6f * density, rect.top + hPad,
-                        rect.right - 2f * density, rect.bottom - hPad,
-                        2f * density, 2f * density, handlePaint
-                    )
+                    canvas.drawRoundRect(rect.left + 2f * density, rect.top + hPad, rect.left + 6f * density, rect.bottom - hPad, 2f * density, 2f * density, handlePaint)
+                    canvas.drawRoundRect(rect.right - 6f * density, rect.top + hPad, rect.right - 2f * density, rect.bottom - hPad, 2f * density, 2f * density, handlePaint)
                 }
 
-                // Clip name
                 canvas.save()
                 canvas.clipRect(rect.left + 8f * density, rect.top, rect.right - 8f * density, rect.bottom)
                 val label = if (clip.type == TrackType.DRAWING && clip.drawingFrames.size > 1) {
@@ -171,7 +167,6 @@ class MultiTrackTimelineView @JvmOverloads constructor(
                 canvas.drawText(label, rect.left + 10f * density, rect.top + 14f * density, clipTextPaint)
                 canvas.restore()
 
-                // Keyframe diamonds along bottom of clip
                 val ky = rect.bottom - 7f * density
                 val r = 4.5f * density
                 for (kf in clip.keyframes) {
@@ -189,7 +184,6 @@ class MultiTrackTimelineView @JvmOverloads constructor(
         }
         canvas.restore()
 
-        // 2. Left Track Headers
         canvas.save()
         canvas.clipRect(0f, rulerHeight, headerWidth, height.toFloat())
         canvas.drawRect(0f, rulerHeight, headerWidth, height.toFloat(), headerBgPaint)
@@ -200,7 +194,6 @@ class MultiTrackTimelineView @JvmOverloads constructor(
             val bottom = top + trackHeight
             if (bottom < rulerHeight || top > height) continue
 
-            // Visibility indicator dot
             val dotX = 12f * density
             val dotY = (top + bottom) * 0.5f
             canvas.drawCircle(dotX, dotY, 5f * density, if (track.isVisible) eyeOnPaint else eyeOffPaint)
@@ -212,7 +205,6 @@ class MultiTrackTimelineView @JvmOverloads constructor(
         canvas.restore()
         canvas.drawLine(headerWidth, 0f, headerWidth, height.toFloat(), dividerPaint)
 
-        // 3. Top Ruler
         canvas.drawRect(0f, 0f, width.toFloat(), rulerHeight, rulerBgPaint)
         canvas.drawLine(0f, rulerHeight, width.toFloat(), rulerHeight, dividerPaint)
         textPaint.color = Color.parseColor("#9CA3AF")
@@ -231,12 +223,10 @@ class MultiTrackTimelineView @JvmOverloads constructor(
         }
         canvas.restore()
 
-        // 4. Playhead Needle & Cap
         val playheadX = frameToScreenX(project.currentPlayheadFrame) + frameWidth * 0.5f
         if (playheadX >= headerWidth) {
             canvas.drawLine(playheadX, 0f, playheadX, height.toFloat(), playheadPaint)
-            val capR = 6f * density
-            canvas.drawCircle(playheadX, rulerHeight * 0.5f, capR, playheadPaint)
+            canvas.drawCircle(playheadX, rulerHeight * 0.5f, 6f * density, playheadPaint)
         }
     }
 
@@ -249,14 +239,11 @@ class MultiTrackTimelineView @JvmOverloads constructor(
                 initialScrollY = scrollYOffset
                 activeClip = null
 
-                // 1. Tap on Ruler -> Scrub Playhead
                 if (downY <= rulerHeight && downX >= headerWidth) {
                     dragMode = DragMode.SCRUB
                     updatePlayheadFromTouch(downX)
                     return true
                 }
-
-                // 2. Tap on Track Header -> Toggle Track Visibility
                 if (downX < headerWidth && downY > rulerHeight) {
                     val visualRow = ((downY - rulerHeight + scrollYOffset) / trackHeight).toInt()
                     val trackIdx = project.tracks.size - 1 - visualRow
@@ -267,8 +254,6 @@ class MultiTrackTimelineView @JvmOverloads constructor(
                     dragMode = DragMode.NONE
                     return true
                 }
-
-                // 3. Tap on Clip -> Select + Detect Move or Trim Handle
                 if (downX >= headerWidth && downY > rulerHeight) {
                     val visualRow = ((downY - rulerHeight + scrollYOffset) / trackHeight).toInt()
                     val trackIdx = project.tracks.size - 1 - visualRow
@@ -293,8 +278,6 @@ class MultiTrackTimelineView @JvmOverloads constructor(
                             }
                         }
                     }
-
-                    // Empty timeline space -> Scroll timeline
                     dragMode = DragMode.SCROLL
                     return true
                 }
@@ -304,9 +287,7 @@ class MultiTrackTimelineView @JvmOverloads constructor(
                 val dx = event.x - downX
                 val dy = event.y - downY
                 when (dragMode) {
-                    DragMode.SCRUB -> {
-                        updatePlayheadFromTouch(event.x)
-                    }
+                    DragMode.SCRUB -> updatePlayheadFromTouch(event.x)
                     DragMode.SCROLL -> {
                         val maxScrollX = maxOf(0f, (project.totalFrames + 24) * frameWidth - (width - headerWidth))
                         val maxScrollY = maxOf(0f, project.tracks.size * trackHeight - (height - rulerHeight))
@@ -316,8 +297,7 @@ class MultiTrackTimelineView @JvmOverloads constructor(
                     }
                     DragMode.MOVE_CLIP -> {
                         val clip = activeClip ?: return true
-                        val deltaFrames = (dx / frameWidth).roundToInt()
-                        val newStart = (initialClipStart + deltaFrames).coerceAtLeast(0)
+                        val newStart = (initialClipStart + (dx / frameWidth).roundToInt()).coerceAtLeast(0)
                         if (newStart != clip.startFrame) {
                             clip.startFrame = newStart
                             onClipModified?.invoke()
@@ -326,8 +306,7 @@ class MultiTrackTimelineView @JvmOverloads constructor(
                     }
                     DragMode.TRIM_RIGHT -> {
                         val clip = activeClip ?: return true
-                        val deltaFrames = (dx / frameWidth).roundToInt()
-                        val newDur = (initialClipDuration + deltaFrames).coerceAtLeast(1)
+                        val newDur = (initialClipDuration + (dx / frameWidth).roundToInt()).coerceAtLeast(1)
                         if (newDur != clip.durationFrames) {
                             clip.durationFrames = newDur
                             onClipModified?.invoke()
@@ -336,9 +315,7 @@ class MultiTrackTimelineView @JvmOverloads constructor(
                     }
                     DragMode.TRIM_LEFT -> {
                         val clip = activeClip ?: return true
-                        val deltaFrames = (dx / frameWidth).roundToInt()
-                        val maxDelta = initialClipDuration - 1
-                        val clampedDelta = deltaFrames.coerceIn(-initialClipStart, maxDelta)
+                        val clampedDelta = (dx / frameWidth).roundToInt().coerceIn(-initialClipStart, initialClipDuration - 1)
                         val newStart = initialClipStart + clampedDelta
                         val newDur = initialClipDuration - clampedDelta
                         if (newStart != clip.startFrame || newDur != clip.durationFrames) {

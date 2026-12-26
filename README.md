@@ -1,15 +1,15 @@
-# DreamDroid (Milestone 4)
+# DreamDroid (Milestone 5 — Complete Release)
 
-Procreate Dreams-inspired 2D animation Android app built with Kotlin, Gradle, and SurfaceView.
+Procreate Dreams-inspired 2D animation Android app built with Kotlin, Gradle, SurfaceView, MediaCodec, and MediaMuxer.
 
-## Milestone 4 Features (Live "Performing" Mode)
-- **Live Performing Mode (`● Perform`)**: Arm Perform mode, then simply touch and drag the selected clip on the Stage — playback starts automatically and records your realtime finger motion directly into keyframes!
-- **Simultaneous Move + Scale + Rotate Performing**: Use 1 finger to perform position, or 2 fingers to perform position, scale, and rotation live while the timeline plays.
-- **Live Motion Trail & Red Recording Border**: Visual feedback on the Stage showing your recorded path as you perform.
-- **Motion Smoothing & 1-Tap Re-Take**: Toggle live motion smoothing (`Off / Low / Med / High`) and clear recorded keyframes with one tap (`Clear Keys`).
-- **Full Milestone 1–3 Suite**: Multi-Track Timeline, PNG/Image Import, Clip Drag & Trim, Keyframe Animation with Cubic Easing, Multi-Layer Panel (Blend Modes, Alpha Lock), 5 Brush Presets, Flood Fill, Eyedropper, Onion Skinning, and 2/3-finger tap Undo/Redo.
+## All 5 Milestones Complete
+1. **Milestone 1**: Dark minimal UI, GPU-accelerated 2-finger Zoom/Pan/Rotate, velocity-based smooth brush & eraser, size/opacity sliders, HSV color picker, Undo/Redo, Onion Skinning, Flipbook playback (8/12/24 FPS).
+2. **Milestone 2**: Multi-Layer Panel (Add/Dup/Delete/Reorder/Merge, Visibility, Opacity, 6 Blend Modes, Alpha Lock), 5 Brush Presets (Studio Pen, Monoline, Soft Airbrush, Sketch Pencil, Marker), Paint Bucket Fill, Eyedropper, 2/3-finger tap Undo/Redo.
+3. **Milestone 3**: Multi-Track Timeline (Drawing + PNG/Image tracks), draggable playhead, clip drag & left/right trim handles, Keyframe Animation (Move, Scale, Rotation, Opacity with Linear / Ease In / Ease Out / Ease In-Out).
+4. **Milestone 4**: Live "Performing" Mode (`● Perform`) — touch & drag with 1 or 2 fingers to record realtime movement, scale, and rotation directly into keyframes with live motion trail and smoothing.
+5. **Milestone 5**: Background Audio Track (`+ Audio`) with timeline playback sync & mute toggle, plus Direct **MP4 Export** (`Export MP4`) via Android `MediaCodec` (H.264 + AAC) & `MediaMuxer`, saving straight to `Movies/DreamDroid/`.
 
 ## Build APK via GitHub Actions
 1. Push/upload all files from `DreamDroid/` to your GitHub repository.
 2. Open the **Actions** tab -> **Build DreamDroid Debug APK**.
-3. Download **DreamDroid-Milestone4-Debug-APK** from Artifacts.
+3. Download **DreamDroid-Milestone5-Debug-APK** from Artifacts.

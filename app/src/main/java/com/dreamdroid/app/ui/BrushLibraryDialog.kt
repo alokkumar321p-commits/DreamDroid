@@ -20,7 +20,7 @@ class BrushLibraryDialog(
         super.onCreate(savedInstanceState)
         setContentView(R.layout.dialog_brush_library)
         window?.setLayout(
-            (context.resources.displayMetrics.widthPixels * 0.82f).toInt(),
+            (context.resources.displayMetrics.widthPixels * 0.85f).toInt(),
             ViewGroup.LayoutParams.WRAP_CONTENT
         )
 
@@ -41,15 +41,12 @@ class BrushLibraryDialog(
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply {
-                    bottomMargin = marginB
-                }
+                ).apply { bottomMargin = marginB }
                 setOnClickListener {
                     onPresetSelected(preset)
                     dismiss()
                 }
             }
-
             val title = TextView(context).apply {
                 text = preset.label
                 setTextColor(Color.parseColor("#F3F4F6"))
@@ -61,7 +58,6 @@ class BrushLibraryDialog(
                 setTextColor(Color.parseColor("#9CA3AF"))
                 textSize = 11f
             }
-
             card.addView(title)
             card.addView(sub)
             container.addView(card)

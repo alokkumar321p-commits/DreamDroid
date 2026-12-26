@@ -1,5 +1,9 @@
 package com.dreamdroid.app.model
 
+import android.graphics.Bitmap
+import android.net.Uri
+import kotlin.math.roundToInt
+
 data class AnimationProject(
     var name: String = "Untitled Dream",
     val canvasWidth: Int = 1280,
@@ -37,6 +41,18 @@ data class AnimationProject(
             return maxOf(48, maxEnd)
         }
 
+    /**
+     * Exact frame count to export to MP4 (ends at the last clip's endFrame).
+     */
+    val exportFrameCount: Int
+        get() {
+            val maxEnd = tracks
+                .filter { it.isVisible }
+                .flatMap { it.clips }
+                .maxOfOrNull { it.endFrame } ?: 24
+            return maxEnd.coerceAtLeast(1)
+        }
+
     val selectedTrack: TimelineTrack
         get() = tracks[selectedTrackIndex.coerceIn(0, tracks.lastIndex)]
 
@@ -52,9 +68,6 @@ data class AnimationProject(
             return selectedTrack.clips.firstOrNull()
         }
 
-    /**
-     * Returns the active editable AnimationFrame at the current playhead for the selected Drawing clip.
-     */
     val activeDrawingFrame: AnimationFrame?
         get() {
             val clip = selectedClip ?: return null
@@ -62,6 +75,15 @@ data class AnimationProject(
             if (!clip.containsGlobalFrame(currentPlayheadFrame)) return null
             return clip.getDrawingFrameAt(currentPlayheadFrame)
         }
+
+    fun firstVisibleAudioClip(): TimelineClip? {
+        for (track in tracks) {
+            if (!track.isVisible || track.type != TrackType.AUDIO) continue
+            val clip = track.clips.firstOrNull { it.audioUri != null }
+            if (clip != null) return clip
+        }
+        return null
+    }
 
     fun selectClip(trackIndex: Int, clip: TimelineClip) {
         selectedTrackIndex = trackIndex.coerceIn(0, tracks.lastIndex)
@@ -88,7 +110,7 @@ data class AnimationProject(
         return clip
     }
 
-    fun addImageTrack(name: String, bitmap: android.graphics.Bitmap): TimelineClip {
+    fun addImageTrack(name: String, bitmap: Bitmap): TimelineClip {
         val imgCount = tracks.count { it.type == TrackType.IMAGE } + 1
         val clip = TimelineClip(
             name = name.ifBlank { "Image $imgCount" },
@@ -104,6 +126,33 @@ data class AnimationProject(
         )
         tracks.add(track)
         selectedTrackIndex = tracks.lastIndex
+        selectedClipId = clip.id
+        return clip
+    }
+
+    fun addAudioTrack(name: String, uri: Uri, durationMs: Long): TimelineClip {
+        val audCount = tracks.count { it.type == TrackType.AUDIO } + 1
+        val durFrames = if (durationMs > 0L) {
+            ((durationMs / 1000.0) * fps).roundToInt().coerceIn(1, 3600)
+        } else {
+            48
+        }
+        val clip = TimelineClip(
+            name = name.ifBlank { "Audio $audCount" },
+            type = TrackType.AUDIO,
+            startFrame = currentPlayheadFrame,
+            durationFrames = durFrames,
+            audioUri = uri,
+            audioDurationMs = durationMs
+        )
+        val track = TimelineTrack(
+            name = "Aud $audCount",
+            type = TrackType.AUDIO,
+            clips = mutableListOf(clip)
+        )
+        // Put audio track at the bottom (index 0) like Procreate Dreams
+        tracks.add(0, track)
+        selectedTrackIndex = 0
         selectedClipId = clip.id
         return clip
     }

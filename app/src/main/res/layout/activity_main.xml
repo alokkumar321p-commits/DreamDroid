@@ -158,6 +158,18 @@
                 android:contentDescription="@string/tool_timeline"
                 android:src="@drawable/ic_timeline_toggle"
                 app:tint="@color/icon_active" />
+            <TextView
+                android:id="@+id/btnExportMp4"
+                android:layout_width="wrap_content"
+                android:layout_height="30dp"
+                android:layout_marginStart="6dp"
+                android:background="@drawable/bg_tool_pill_active"
+                android:gravity="center"
+                android:paddingHorizontal="10dp"
+                android:text="MP4"
+                android:textColor="#FFFFFF"
+                android:textSize="11sp"
+                android:textStyle="bold" />
         </LinearLayout>
     </HorizontalScrollView>
 
@@ -768,6 +780,19 @@
                     android:paddingHorizontal="9dp"
                     android:text="+ PNG"
                     android:textColor="@color/accent_teal"
+                    android:textSize="11sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/btnImportAudio"
+                    android:layout_width="wrap_content"
+                    android:layout_height="28dp"
+                    android:layout_marginEnd="6dp"
+                    android:background="@drawable/bg_tool_pill"
+                    android:gravity="center"
+                    android:paddingHorizontal="9dp"
+                    android:text="+ Audio"
+                    android:textColor="@color/accent_purple"
                     android:textSize="11sp"
                     android:textStyle="bold" />
 

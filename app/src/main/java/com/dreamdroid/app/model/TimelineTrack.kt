@@ -1,12 +1,13 @@
 package com.dreamdroid.app.model
 
 import android.graphics.Bitmap
+import android.net.Uri
 import java.util.UUID
 
 enum class TrackType {
     DRAWING,
     IMAGE,
-    AUDIO // Reserved for Milestone 5
+    AUDIO
 }
 
 data class TimelineClip(
@@ -19,6 +20,9 @@ data class TimelineClip(
     val drawingFrames: MutableList<AnimationFrame> = mutableListOf(),
     // For IMAGE clips: imported PNG/JPEG bitmap
     val imageBitmap: Bitmap? = null,
+    // For AUDIO clips: imported audio file URI & duration
+    val audioUri: Uri? = null,
+    val audioDurationMs: Long = 0L,
     // Base transform when no keyframes exist
     var baseTransform: TransformState = TransformState(),
     // Keyframes sorted by localFrame (0 .. durationFrames - 1)

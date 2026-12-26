@@ -24,7 +24,7 @@ class ColorPickerDialog(
 
     private val presets = listOf(
         "#111111", "#FFFFFF", "#EF4444", "#F97316", "#FACC15", "#22C55E",
-        "#06B6D4", "#3B82F6", "#8B5CF6", "#EC4899", "#A855F7", "#78716C"
+        "#06B6D4", "#3B82F6", "#8B5CF6", "#EC4899", "#00FF88", "#FF00AA"
     )
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -36,7 +36,6 @@ class ColorPickerDialog(
         )
 
         Color.colorToHSV(initialColor, hsv)
-
         val preview = findViewById<View>(R.id.viewColorPreview)
         val tvHex = findViewById<TextView>(R.id.tvHexColor)
         val seekHue = findViewById<SeekBar>(R.id.seekHue)
@@ -70,7 +69,6 @@ class ColorPickerDialog(
             override fun onStartTrackingTouch(seekBar: SeekBar?) {}
             override fun onStopTrackingTouch(seekBar: SeekBar?) {}
         }
-
         seekHue.setOnSeekBarChangeListener(listener)
         seekSat.setOnSeekBarChangeListener(listener)
         seekVal.setOnSeekBarChangeListener(listener)
@@ -80,9 +78,7 @@ class ColorPickerDialog(
             val c = Color.parseColor(hex)
             val swatch = View(context).apply {
                 layoutParams = GridLayout.LayoutParams().apply {
-                    width = sizePx
-                    height = sizePx
-                    setMargins(8, 8, 8, 8)
+                    width = sizePx; height = sizePx; setMargins(8, 8, 8, 8)
                 }
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.OVAL
