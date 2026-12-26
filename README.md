@@ -1,19 +1,15 @@
-# DreamDroid (Milestone 1)
+# DreamDroid (Milestone 2)
 
 Procreate Dreams-inspired 2D animation Android app built with Kotlin, Gradle, and SurfaceView.
 
-## Milestone 1 Features
-- Dark minimal UI (Top toolbar, floating size/opacity sliders, Stage canvas, collapsible Flipbook timeline)
-- 2-finger pinch zoom, pan, and canvas rotation + Reset View
-- Velocity-based smooth brush & eraser with size/opacity controls
-- Custom HSV + Swatch Color Picker
-- Per-frame Undo / Redo
-- Flipbook mode: Add, Duplicate, Delete frames, Onion Skinning (prev red / next cyan), Play/Pause with 8/12/24 FPS toggle
+## Milestone 2 Features (Procreate-style Upgrade)
+- **Multi-Layer Panel**: Add, Duplicate, Delete, Move Up/Down, Merge Down, Visibility toggle, Opacity slider, Blend Modes (Normal, Multiply, Screen, Overlay, Darken, Lighten), and Alpha Lock.
+- **Brush Library**: Studio Pen (velocity-tapered), Monoline, Soft Airbrush, Sketch Pencil, and Marker.
+- **Procreate Tools**: Paint Bucket Flood Fill (ColorDrop-style), Eyedropper color sampler, and Eraser.
+- **Procreate Gestures**: Smooth GPU-accelerated 2-finger Zoom/Pan/Rotate, 2-finger tap Undo, and 3-finger tap Redo.
+- **Flipbook Timeline**: Add, Duplicate, Delete frames, Onion Skinning, and Play/Pause (8/12/24 FPS).
 
 ## Build APK via GitHub Actions
-1. Create a new GitHub repository and upload all files from this folder.
-2. Go to the **Actions** tab -> select **Build DreamDroid Debug APK**.
-3. Once finished, download **DreamDroid-Milestone1-Debug-APK** from Artifacts.
-
-## Open in AndroidIDE
-Extract the zip and open the `DreamDroid` folder directly in AndroidIDE.
+1. Upload/push all files from `DreamDroid/` to your GitHub repository.
+2. Open the **Actions** tab -> **Build DreamDroid Debug APK**.
+3. Download **DreamDroid-Milestone2-Debug-APK** from Artifacts.

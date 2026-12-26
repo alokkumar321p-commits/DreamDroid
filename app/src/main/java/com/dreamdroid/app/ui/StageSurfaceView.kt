@@ -4,10 +4,12 @@ import android.content.Context
 import android.graphics.*
 import android.os.SystemClock
 import android.util.AttributeSet
+import android.view.Choreographer
 import android.view.MotionEvent
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import com.dreamdroid.app.engine.DrawingEngine
+import com.dreamdroid.app.engine.FloodFillEngine
 import com.dreamdroid.app.model.*
 import com.dreamdroid.app.util.CanvasTransform
 import kotlin.math.hypot
@@ -22,7 +24,10 @@ class StageSurfaceView @JvmOverloads constructor(
     var onionSkinEnabled: Boolean = true
     var isPlaying: Boolean = false
 
-    var onStrokeFinished: ((Stroke) -> Unit)? = null
+    var onActionFinished: ((DrawAction) -> Unit)? = null
+    var onColorSampled: ((Int) -> Unit)? = null
+    var onTwoFingerTapUndo: (() -> Unit)? = null
+    var onThreeFingerTapRedo: (() -> Unit)? = null
 
     private val transform = CanvasTransform()
     private var drawingEngine: DrawingEngine? = null
@@ -32,23 +37,32 @@ class StageSurfaceView @JvmOverloads constructor(
     private var activeStroke: Stroke? = null
     private var lastVelocity = 0f
 
-    // Gesture state
+    // VSync frame coalescing
+    private var renderScheduled = false
+    private val frameCallback = Choreographer.FrameCallback {
+        renderScheduled = false
+        renderStageNow()
+    }
+
+    // Multi-touch gesture & Procreate tap-undo/redo state
     private enum class TouchMode { NONE, DRAW, GESTURE }
     private var touchMode = TouchMode.NONE
+    private var gesturePointerId0 = MotionEvent.INVALID_POINTER_ID
+    private var gesturePointerId1 = MotionEvent.INVALID_POINTER_ID
     private var prevX0 = 0f
     private var prevY0 = 0f
     private var prevX1 = 0f
     private var prevY1 = 0f
+
+    private var maxPointersInGesture = 0
+    private var gestureStartTime = 0L
+    private var gestureTotalMovement = 0f
 
     private val backdropColor = Color.parseColor("#111116")
     private val stageBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = 2f
         color = Color.parseColor("#3A3A48")
-    }
-    private val stagePaperPaint = Paint().apply {
-        style = Paint.Style.FILL
-        color = Color.WHITE
     }
 
     init {
@@ -63,16 +77,25 @@ class StageSurfaceView @JvmOverloads constructor(
             transform.fitStageToView(width, height, proj.canvasWidth, proj.canvasHeight)
             hasInitialFit = true
         }
-        renderStage()
+        invalidateStageCache()
+    }
+
+    fun invalidateStageCache() {
+        drawingEngine?.invalidateCache()
+        requestRender()
     }
 
     fun resetView() {
         transform.fitStageToView(width, height, project.canvasWidth, project.canvasHeight)
-        renderStage()
+        requestRender()
     }
 
     fun generateThumbnailFor(frame: AnimationFrame): Bitmap? {
         return drawingEngine?.generateThumbnail(frame)
+    }
+
+    fun generateLayerThumbnailFor(layer: Layer): Bitmap? {
+        return drawingEngine?.generateLayerThumbnail(layer)
     }
 
     override fun surfaceCreated(holder: SurfaceHolder) {
@@ -84,7 +107,7 @@ class StageSurfaceView @JvmOverloads constructor(
             transform.fitStageToView(width, height, project.canvasWidth, project.canvasHeight)
             hasInitialFit = true
         }
-        renderStage()
+        invalidateStageCache()
     }
 
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
@@ -92,19 +115,31 @@ class StageSurfaceView @JvmOverloads constructor(
             transform.fitStageToView(width, height, project.canvasWidth, project.canvasHeight)
             hasInitialFit = true
         }
-        renderStage()
+        requestRender()
     }
 
     override fun surfaceDestroyed(holder: SurfaceHolder) {
         isSurfaceReady = false
+        Choreographer.getInstance().removeFrameCallback(frameCallback)
+        renderScheduled = false
     }
 
-    fun renderStage() {
+    private fun requestRender() {
+        if (!isSurfaceReady || renderScheduled) return
+        renderScheduled = true
+        Choreographer.getInstance().postFrameCallback(frameCallback)
+    }
+
+    private fun renderStageNow() {
         if (!isSurfaceReady) return
         val engine = drawingEngine ?: return
         var canvas: Canvas? = null
         try {
-            canvas = holder.lockCanvas()
+            canvas = try {
+                holder.lockHardwareCanvas()
+            } catch (_: Throwable) {
+                holder.lockCanvas()
+            }
             if (canvas != null) {
                 canvas.drawColor(backdropColor)
 
@@ -112,23 +147,22 @@ class StageSurfaceView @JvmOverloads constructor(
                 canvas.concat(transform.matrix)
 
                 val stageRect = RectF(0f, 0f, project.canvasWidth.toFloat(), project.canvasHeight.toFloat())
-                canvas.drawRect(stageRect, stagePaperPaint)
-
-                // Clip drawing strictly to the Stage bounds
                 canvas.save()
                 canvas.clipRect(stageRect)
 
                 val idx = project.currentFrameIndex
-                if (onionSkinEnabled && !isPlaying) {
-                    if (idx > 0) {
-                        engine.renderOnionFrame(canvas, project.frames[idx - 1], isPrevious = true)
-                    }
-                    if (idx < project.frames.lastIndex) {
-                        engine.renderOnionFrame(canvas, project.frames[idx + 1], isPrevious = false)
-                    }
-                }
+                val showOnion = onionSkinEnabled && !isPlaying
+                val prevFrame = if (showOnion && idx > 0) project.frames[idx - 1] else null
+                val nextFrame = if (showOnion && idx < project.frames.lastIndex) project.frames[idx + 1] else null
 
-                engine.renderFrameToCanvas(canvas, project.currentFrame, activeStroke)
+                engine.renderStageFast(
+                    targetCanvas = canvas,
+                    currentFrame = project.currentFrame,
+                    prevFrame = prevFrame,
+                    nextFrame = nextFrame,
+                    showOnion = showOnion,
+                    activeStroke = activeStroke
+                )
                 canvas.restore()
 
                 canvas.drawRect(stageRect, stageBorderPaint)
@@ -148,44 +182,69 @@ class StageSurfaceView @JvmOverloads constructor(
 
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                maxPointersInGesture = 1
+                gestureStartTime = SystemClock.uptimeMillis()
+                gestureTotalMovement = 0f
+
                 if (!isPlaying) {
-                    touchMode = TouchMode.DRAW
-                    startStroke(event.x, event.y)
+                    when (brushSettings.toolType) {
+                        ToolType.BRUSH, ToolType.ERASER -> {
+                            touchMode = TouchMode.DRAW
+                            startStroke(event.x, event.y)
+                        }
+                        ToolType.FILL -> {
+                            touchMode = TouchMode.NONE
+                            performFloodFill(event.x, event.y)
+                        }
+                        ToolType.EYEDROPPER -> {
+                            touchMode = TouchMode.NONE
+                            sampleColorAtScreen(event.x, event.y)
+                        }
+                    }
                 }
             }
 
             MotionEvent.ACTION_POINTER_DOWN -> {
-                if (event.pointerCount >= 2) {
-                    // Cancel accidental dot if user started a 2-finger pinch/pan/rotate
+                maxPointersInGesture = maxOf(maxPointersInGesture, event.pointerCount)
+                if (event.pointerCount >= 2 && touchMode != TouchMode.GESTURE) {
                     activeStroke = null
                     touchMode = TouchMode.GESTURE
+                    gesturePointerId0 = event.getPointerId(0)
+                    gesturePointerId1 = event.getPointerId(1)
                     prevX0 = event.getX(0)
                     prevY0 = event.getY(0)
                     prevX1 = event.getX(1)
                     prevY1 = event.getY(1)
-                    renderStage()
+                    transform.beginGesture()
+                    requestRender()
                 }
             }
 
             MotionEvent.ACTION_MOVE -> {
                 if (touchMode == TouchMode.GESTURE && event.pointerCount >= 2) {
-                    val currX0 = event.getX(0)
-                    val currY0 = event.getY(0)
-                    val currX1 = event.getX(1)
-                    val currY1 = event.getY(1)
+                    val idx0 = event.findPointerIndex(gesturePointerId0)
+                    val idx1 = event.findPointerIndex(gesturePointerId1)
+                    if (idx0 != -1 && idx1 != -1) {
+                        val currX0 = event.getX(idx0)
+                        val currY0 = event.getY(idx0)
+                        val currX1 = event.getX(idx1)
+                        val currY1 = event.getY(idx1)
 
-                    transform.applyTwoFingerTransform(
-                        prevX0, prevY0, prevX1, prevY1,
-                        currX0, currY0, currX1, currY1
-                    )
+                        gestureTotalMovement += hypot((currX0 - prevX0).toDouble(), (currY0 - prevY0).toDouble()).toFloat()
+                        gestureTotalMovement += hypot((currX1 - prevX1).toDouble(), (currY1 - prevY1).toDouble()).toFloat()
 
-                    prevX0 = currX0
-                    prevY0 = currY0
-                    prevX1 = currX1
-                    prevY1 = currY1
-                    renderStage()
+                        transform.applyTwoFingerTransform(
+                            prevX0, prevY0, prevX1, prevY1,
+                            currX0, currY0, currX1, currY1
+                        )
+
+                        prevX0 = currX0
+                        prevY0 = currY0
+                        prevX1 = currX1
+                        prevY1 = currY1
+                        requestRender()
+                    }
                 } else if (touchMode == TouchMode.DRAW && event.pointerCount == 1) {
-                    // Process historical points for ultra-smooth curves
                     for (h in 0 until event.historySize) {
                         addPointToStroke(
                             event.getHistoricalX(h),
@@ -194,45 +253,102 @@ class StageSurfaceView @JvmOverloads constructor(
                         )
                     }
                     addPointToStroke(event.x, event.y, event.eventTime)
-                    renderStage()
+                    requestRender()
+                } else if (brushSettings.toolType == ToolType.EYEDROPPER && event.pointerCount == 1) {
+                    sampleColorAtScreen(event.x, event.y)
                 }
             }
 
             MotionEvent.ACTION_POINTER_UP -> {
-                if (event.pointerCount <= 2) {
-                    touchMode = TouchMode.NONE
+                val liftedId = event.getPointerId(event.actionIndex)
+                if (touchMode == TouchMode.GESTURE &&
+                    (liftedId == gesturePointerId0 || liftedId == gesturePointerId1)
+                ) {
+                    gesturePointerId0 = MotionEvent.INVALID_POINTER_ID
+                    gesturePointerId1 = MotionEvent.INVALID_POINTER_ID
                 }
             }
 
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                if (touchMode == TouchMode.DRAW) {
+                val duration = SystemClock.uptimeMillis() - gestureStartTime
+                if (touchMode == TouchMode.GESTURE && duration < 260L && gestureTotalMovement < 32f) {
+                    if (maxPointersInGesture == 2) {
+                        onTwoFingerTapUndo?.invoke()
+                    } else if (maxPointersInGesture >= 3) {
+                        onThreeFingerTapRedo?.invoke()
+                    }
+                } else if (touchMode == TouchMode.DRAW) {
                     finishStroke()
                 }
                 touchMode = TouchMode.NONE
+                maxPointersInGesture = 0
+                gesturePointerId0 = MotionEvent.INVALID_POINTER_ID
+                gesturePointerId1 = MotionEvent.INVALID_POINTER_ID
             }
         }
         return true
     }
 
+    private fun performFloodFill(screenX: Float, screenY: Float) {
+        val engine = drawingEngine ?: return
+        val layer = project.currentFrame.activeLayer
+        if (!layer.isVisible) return
+
+        val pt = transform.screenToStage(screenX, screenY)
+        val layerBmp = engine.renderSingleLayerToBitmap(layer)
+        val filledBmp = FloodFillEngine.computeFillBitmap(
+            sourceLayerBitmap = layerBmp,
+            startX = pt.x.toInt(),
+            startY = pt.y.toInt(),
+            fillColor = brushSettings.color,
+            opacity = brushSettings.opacity,
+            alphaLock = layer.isAlphaLocked
+        )
+        layerBmp.recycle()
+
+        if (filledBmp != null) {
+            val fillAction = FillAction(bitmap = filledBmp, alphaLock = layer.isAlphaLocked)
+            layer.actions.add(fillAction)
+            onActionFinished?.invoke(fillAction)
+            invalidateStageCache()
+        }
+    }
+
+    private fun sampleColorAtScreen(screenX: Float, screenY: Float) {
+        val pt = transform.screenToStage(screenX, screenY)
+        val color = drawingEngine?.sampleStageColor(pt.x, pt.y) ?: return
+        onColorSampled?.invoke(color)
+    }
+
     private fun startStroke(screenX: Float, screenY: Float) {
+        val layer = project.currentFrame.activeLayer
+        if (!layer.isVisible) return
+
         val pt = transform.screenToStage(screenX, screenY)
         lastVelocity = 0f
         val stroke = Stroke(
             toolType = brushSettings.toolType,
+            preset = brushSettings.preset,
             color = brushSettings.color,
             opacity = brushSettings.opacity,
-            baseSize = brushSettings.baseSize
+            baseSize = brushSettings.baseSize,
+            alphaLock = layer.isAlphaLocked && brushSettings.toolType == ToolType.BRUSH
         )
+        val startWidth = if (brushSettings.preset == BrushPreset.MONOLINE || brushSettings.toolType == ToolType.ERASER) {
+            brushSettings.baseSize
+        } else {
+            brushSettings.baseSize * 0.85f
+        }
         stroke.points.add(
             StrokePoint(
                 x = pt.x,
                 y = pt.y,
-                width = brushSettings.baseSize * 0.85f,
+                width = startWidth,
                 timestamp = SystemClock.uptimeMillis()
             )
         )
         activeStroke = stroke
-        renderStage()
+        requestRender()
     }
 
     private fun addPointToStroke(screenX: Float, screenY: Float, timestamp: Long) {
@@ -244,16 +360,23 @@ class StageSurfaceView @JvmOverloads constructor(
         if (dist < 1.5f) return
 
         val dt = (timestamp - last.timestamp).coerceAtLeast(1L).toFloat()
-        val velocity = dist / dt // px per ms
-
-        // Exponential smoothing on velocity for organic line weight
+        val velocity = dist / dt
         lastVelocity = lastVelocity * 0.72f + velocity * 0.28f
 
-        val width = if (stroke.toolType == ToolType.ERASER) {
-            stroke.baseSize
-        } else {
-            val factor = (1.15f - (lastVelocity * 0.22f)).coerceIn(0.38f, 1.12f)
-            stroke.baseSize * factor
+        val width = when {
+            stroke.toolType == ToolType.ERASER -> stroke.baseSize
+            stroke.preset == BrushPreset.MONOLINE -> stroke.baseSize
+            stroke.preset == BrushPreset.AIRBRUSH -> stroke.baseSize * 1.15f
+            stroke.preset == BrushPreset.MARKER -> stroke.baseSize * 1.1f
+            stroke.preset == BrushPreset.PENCIL -> {
+                val factor = (1.0f - (lastVelocity * 0.14f)).coerceIn(0.55f, 1.0f)
+                (stroke.baseSize * 0.55f * factor).coerceAtLeast(2f)
+            }
+            else -> {
+                // STUDIO_PEN: expressive Procreate ink taper
+                val factor = (1.15f - (lastVelocity * 0.24f)).coerceIn(0.35f, 1.12f)
+                stroke.baseSize * factor
+            }
         }
 
         stroke.points.add(StrokePoint(pt.x, pt.y, width, timestamp))
@@ -263,13 +386,14 @@ class StageSurfaceView @JvmOverloads constructor(
         val stroke = activeStroke ?: return
         activeStroke = null
         if (stroke.points.isNotEmpty()) {
-            project.currentFrame.activeLayer.strokes.add(stroke)
-            onStrokeFinished?.invoke(stroke)
+            project.currentFrame.activeLayer.actions.add(stroke)
+            onActionFinished?.invoke(stroke)
         }
-        renderStage()
+        invalidateStageCache()
     }
 
     fun releaseResources() {
+        Choreographer.getInstance().removeFrameCallback(frameCallback)
         drawingEngine?.release()
         drawingEngine = null
     }

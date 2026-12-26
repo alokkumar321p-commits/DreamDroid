@@ -1,47 +1,50 @@
 package com.dreamdroid.app.engine
 
-import com.dreamdroid.app.model.Stroke
+import com.dreamdroid.app.model.DrawAction
 
-class UndoManager(private val maxHistory: Int = 50) {
-    private val undoStacks = mutableMapOf<String, ArrayDeque<Stroke>>()
-    private val redoStacks = mutableMapOf<String, ArrayDeque<Stroke>>()
+class UndoManager(private val maxHistory: Int = 60) {
+    private val undoStacks = mutableMapOf<String, ArrayDeque<DrawAction>>()
+    private val redoStacks = mutableMapOf<String, ArrayDeque<DrawAction>>()
 
-    fun recordStroke(frameId: String, stroke: Stroke) {
-        val undo = undoStacks.getOrPut(frameId) { ArrayDeque() }
-        undo.addLast(stroke)
+    fun keyFor(frameId: String, layerId: String): String = "${frameId}_${layerId}"
+
+    fun recordAction(key: String, action: DrawAction) {
+        val undo = undoStacks.getOrPut(key) { ArrayDeque() }
+        undo.addLast(action)
         if (undo.size > maxHistory) {
             undo.removeFirst()
         }
-        redoStacks[frameId]?.clear()
+        redoStacks[key]?.clear()
     }
 
-    fun canUndo(frameId: String, currentStrokeCount: Int): Boolean {
-        return currentStrokeCount > 0
-    }
+    fun canUndo(currentActionCount: Int): Boolean = currentActionCount > 0
 
-    fun canRedo(frameId: String): Boolean {
-        return redoStacks[frameId]?.isNotEmpty() == true
-    }
+    fun canRedo(key: String): Boolean = redoStacks[key]?.isNotEmpty() == true
 
-    fun undo(frameId: String, strokes: MutableList<Stroke>): Boolean {
-        if (strokes.isEmpty()) return false
-        val removed = strokes.removeAt(strokes.lastIndex)
-        undoStacks[frameId]?.removeLastOrNull()
-        val redo = redoStacks.getOrPut(frameId) { ArrayDeque() }
-        redo.addLast(removed)
+    fun undo(key: String, actions: MutableList<DrawAction>): Boolean {
+        if (actions.isEmpty()) return false
+        val removed = actions.removeAt(actions.lastIndex)
+        undoStacks[key]?.removeLastOrNull()
+        redoStacks.getOrPut(key) { ArrayDeque() }.addLast(removed)
         return true
     }
 
-    fun redo(frameId: String, strokes: MutableList<Stroke>): Boolean {
-        val redo = redoStacks[frameId] ?: return false
+    fun redo(key: String, actions: MutableList<DrawAction>): Boolean {
+        val redo = redoStacks[key] ?: return false
         val restored = redo.removeLastOrNull() ?: return false
-        strokes.add(restored)
-        undoStacks.getOrPut(frameId) { ArrayDeque() }.addLast(restored)
+        actions.add(restored)
+        undoStacks.getOrPut(key) { ArrayDeque() }.addLast(restored)
         return true
+    }
+
+    fun clearKey(key: String) {
+        undoStacks.remove(key)
+        redoStacks.remove(key)
     }
 
     fun clearFrame(frameId: String) {
-        undoStacks.remove(frameId)
-        redoStacks.remove(frameId)
+        val prefix = "${frameId}_"
+        undoStacks.keys.removeAll { it.startsWith(prefix) }
+        redoStacks.keys.removeAll { it.startsWith(prefix) }
     }
 }
