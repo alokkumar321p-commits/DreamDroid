@@ -7,9 +7,10 @@
     android:padding="20dp">
 
     <TextView
+        android:id="@+id/tvExportTitle"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:text="Exporting MP4 Video"
+        android:text="Exporting..."
         android:textColor="@color/text_primary"
         android:textSize="16sp"
         android:textStyle="bold" />

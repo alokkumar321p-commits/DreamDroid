@@ -4,6 +4,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Paint
 import android.media.*
 import android.net.Uri
 import android.os.Build
@@ -18,10 +19,31 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+enum class ExportFormat(val label: String) {
+    MP4_VIDEO("MP4 Video (H.264 + AAC Audio)"),
+    CURRENT_FRAME_PNG("Current Frame (High-Res PNG)"),
+    PNG_SEQUENCE("PNG Image Sequence (All Frames)")
+}
+
+enum class ExportScaleMode(val label: String) {
+    FIT("Fit (Keep full canvas, letterbox)"),
+    FILL("Fill (Center crop to fill frame)")
+}
+
+data class ExportConfig(
+    val format: ExportFormat = ExportFormat.MP4_VIDEO,
+    val width: Int = 1920,
+    val height: Int = 1080,
+    val fps: Int = 12,
+    val bitrateBps: Int = 12_000_000,
+    val scaleMode: ExportScaleMode = ExportScaleMode.FIT
+)
+
 data class ExportResult(
     val success: Boolean,
     val displayPath: String,
     val contentUri: Uri? = null,
+    val mimeType: String = "video/mp4",
     val audioIncluded: Boolean = false,
     val errorMessage: String? = null
 )
@@ -30,11 +52,120 @@ class Mp4ExportEngine(private val context: Context) {
 
     fun export(
         project: AnimationProject,
+        config: ExportConfig,
         onProgress: (currentFrame: Int, totalFrames: Int, status: String) -> Unit
     ): ExportResult {
-        val width = project.canvasWidth
-        val height = project.canvasHeight
-        val fps = project.fps.coerceIn(1, 60)
+        return when (config.format) {
+            ExportFormat.CURRENT_FRAME_PNG -> exportSinglePng(project, config, onProgress)
+            ExportFormat.PNG_SEQUENCE -> exportPngSequence(project, config, onProgress)
+            ExportFormat.MP4_VIDEO -> exportMp4Video(project, config, onProgress)
+        }
+    }
+
+    private fun renderFittedFrame(
+        drawingEngine: DrawingEngine,
+        project: AnimationProject,
+        globalFrame: Int,
+        outBitmap: Bitmap,
+        outCanvas: Canvas,
+        scaleMode: ExportScaleMode
+    ) {
+        val outW = outBitmap.width.toFloat()
+        val outH = outBitmap.height.toFloat()
+        val srcW = project.canvasWidth.toFloat()
+        val srcH = project.canvasHeight.toFloat()
+
+        outCanvas.drawColor(project.backgroundColor)
+        outCanvas.save()
+        val scale = if (scaleMode == ExportScaleMode.FILL) {
+            maxOf(outW / srcW, outH / srcH)
+        } else {
+            minOf(outW / srcW, outH / srcH)
+        }
+        val dx = (outW - srcW * scale) * 0.5f
+        val dy = (outH - srcH * scale) * 0.5f
+        outCanvas.translate(dx, dy)
+        outCanvas.scale(scale, scale)
+        outCanvas.clipRect(0f, 0f, srcW, srcH)
+
+        drawingEngine.renderProjectToCanvas(
+            targetCanvas = outCanvas,
+            project = project,
+            globalFrame = globalFrame,
+            showOnion = false,
+            activeStroke = null,
+            activePreviewShape = null,
+            showTransformOverlay = false,
+            showGuides = false
+        )
+        outCanvas.restore()
+    }
+
+    private fun exportSinglePng(
+        project: AnimationProject,
+        config: ExportConfig,
+        onProgress: (Int, Int, String) -> Unit
+    ): ExportResult {
+        onProgress(0, 1, "Rendering ${config.width}x${config.height} PNG...")
+        val maxEdge = maxOf(config.width, config.height).coerceAtMost(3840)
+        val engine = DrawingEngine(project.canvasWidth, project.canvasHeight, maxBufferEdge = maxEdge)
+        val outBmp = Bitmap.createBitmap(config.width, config.height, Bitmap.Config.ARGB_8888)
+        val outCanvas = Canvas(outBmp)
+
+        return try {
+            renderFittedFrame(engine, project, project.currentPlayheadFrame, outBmp, outCanvas, config.scaleMode)
+            val ts = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+            val fileName = "DreamDroid_Frame_${ts}.png"
+            val (path, uri) = savePngToPictures(outBmp, fileName, "DreamDroid")
+            onProgress(1, 1, "Saved PNG!")
+            ExportResult(true, path, uri, mimeType = "image/png")
+        } catch (e: Exception) {
+            ExportResult(false, "", errorMessage = e.message ?: "PNG export failed")
+        } finally {
+            if (!outBmp.isRecycled) outBmp.recycle()
+            engine.release()
+        }
+    }
+
+    private fun exportPngSequence(
+        project: AnimationProject,
+        config: ExportConfig,
+        onProgress: (Int, Int, String) -> Unit
+    ): ExportResult {
+        val total = project.exportFrameCount
+        val maxEdge = maxOf(config.width, config.height).coerceAtMost(3840)
+        val engine = DrawingEngine(project.canvasWidth, project.canvasHeight, maxBufferEdge = maxEdge)
+        val outBmp = Bitmap.createBitmap(config.width, config.height, Bitmap.Config.ARGB_8888)
+        val outCanvas = Canvas(outBmp)
+        val ts = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+        val folder = "DreamDroid/Seq_$ts"
+
+        return try {
+            var lastUri: Uri? = null
+            for (f in 0 until total) {
+                onProgress(f + 1, total, "Saving PNG ${f + 1} / $total...")
+                renderFittedFrame(engine, project, f, outBmp, outCanvas, config.scaleMode)
+                val name = String.format(Locale.US, "frame_%04d.png", f + 1)
+                val (_, uri) = savePngToPictures(outBmp, name, folder)
+                lastUri = uri
+            }
+            ExportResult(true, "Pictures/$folder ($total PNGs)", lastUri, mimeType = "image/png")
+        } catch (e: Exception) {
+            ExportResult(false, "", errorMessage = e.message ?: "PNG sequence export failed")
+        } finally {
+            if (!outBmp.isRecycled) outBmp.recycle()
+            engine.release()
+        }
+    }
+
+    private fun exportMp4Video(
+        project: AnimationProject,
+        config: ExportConfig,
+        onProgress: (currentFrame: Int, totalFrames: Int, status: String) -> Unit
+    ): ExportResult {
+        val width = config.width
+        val height = config.height
+        val fps = config.fps.coerceIn(1, 60)
         val totalFrames = project.exportFrameCount
         val frameDurationUs = 1_000_000L / fps
         val totalVideoDurationUs = totalFrames * frameDurationUs
@@ -44,12 +175,10 @@ class Mp4ExportEngine(private val context: Context) {
 
         var tempAacFile: File? = null
         var audioExtractor: MediaExtractor? = null
-        var audioSourceTrackIndex = -1
         var audioFormat: MediaFormat? = null
         var audioStartOffsetUs = 0L
         var audioClipMaxDurationUs = totalVideoDurationUs
 
-        // Step 1: Prepare background audio track (if visible audio clip exists)
         val audioClip = project.firstVisibleAudioClip()
         if (audioClip?.audioUri != null) {
             onProgress(0, totalFrames, "Preparing audio track...")
@@ -58,19 +187,18 @@ class Mp4ExportEngine(private val context: Context) {
                 audioClip.durationFrames * frameDurationUs,
                 (totalVideoDurationUs - audioStartOffsetUs).coerceAtLeast(0L)
             )
-
             if (audioClipMaxDurationUs > 0L) {
                 val prepared = prepareAacExtractor(audioClip.audioUri, audioClipMaxDurationUs)
                 if (prepared != null) {
                     audioExtractor = prepared.extractor
-                    audioSourceTrackIndex = prepared.trackIndex
                     audioFormat = prepared.format
                     tempAacFile = prepared.tempFile
                 }
             }
         }
 
-        val drawingEngine = DrawingEngine(width, height)
+        val maxEdge = maxOf(width, height).coerceAtMost(3840)
+        val drawingEngine = DrawingEngine(project.canvasWidth, project.canvasHeight, maxBufferEdge = maxEdge)
         val frameBitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         val frameCanvas = Canvas(frameBitmap)
 
@@ -80,17 +208,19 @@ class Mp4ExportEngine(private val context: Context) {
         try {
             val videoFormat = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
                 setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
-                setInteger(MediaFormat.KEY_BIT_RATE, 6_000_000)
+                setInteger(MediaFormat.KEY_BIT_RATE, config.bitrateBps)
                 setInteger(MediaFormat.KEY_FRAME_RATE, fps)
                 setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
             }
 
-            videoEncoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
-            videoEncoder.configure(videoFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-            val inputSurface = videoEncoder.createInputSurface()
-            videoEncoder.start()
+            val encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+            videoEncoder = encoder
+            encoder.configure(videoFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            val inputSurface = encoder.createInputSurface()
+            encoder.start()
 
-            muxer = MediaMuxer(tempMp4.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            val outMuxer = MediaMuxer(tempMp4.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            muxer = outMuxer
 
             var muxerVideoTrack = -1
             var muxerAudioTrack = -1
@@ -99,66 +229,47 @@ class Mp4ExportEngine(private val context: Context) {
             val bufferInfo = MediaCodec.BufferInfo()
 
             fun drainVideoEncoder(endOfStream: Boolean) {
-                if (endOfStream) {
-                    videoEncoder.signalEndOfInputStream()
-                }
+                if (endOfStream) encoder.signalEndOfInputStream()
                 while (true) {
-                    val outIndex = videoEncoder.dequeueOutputBuffer(bufferInfo, 10_000L)
+                    val outIndex = encoder.dequeueOutputBuffer(bufferInfo, 10_000L)
                     when {
-                        outIndex == MediaCodec.INFO_TRY_AGAIN_LATER -> {
-                            if (!endOfStream) break
-                        }
+                        outIndex == MediaCodec.INFO_TRY_AGAIN_LATER -> if (!endOfStream) break
                         outIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
                             if (muxerStarted) throw RuntimeException("Video format changed twice")
-                            muxerVideoTrack = muxer.addTrack(videoEncoder.outputFormat)
+                            muxerVideoTrack = outMuxer.addTrack(encoder.outputFormat)
                             if (audioFormat != null) {
                                 try {
-                                    muxerAudioTrack = muxer.addTrack(audioFormat)
+                                    muxerAudioTrack = outMuxer.addTrack(audioFormat)
                                 } catch (_: Exception) {
                                     muxerAudioTrack = -1
                                 }
                             }
-                            muxer.start()
+                            outMuxer.start()
                             muxerStarted = true
                         }
                         outIndex >= 0 -> {
-                            val encodedData = videoEncoder.getOutputBuffer(outIndex)
+                            val encodedData = encoder.getOutputBuffer(outIndex)
                                 ?: throw RuntimeException("Encoder output buffer was null")
-
                             if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0) {
                                 bufferInfo.size = 0
                             }
-
                             if (bufferInfo.size > 0 && muxerStarted) {
                                 encodedData.position(bufferInfo.offset)
                                 encodedData.limit(bufferInfo.offset + bufferInfo.size)
-                                // Assign exact synthetic PTS so playback FPS matches project FPS precisely
                                 bufferInfo.presentationTimeUs = encodedVideoFrames * frameDurationUs
-                                muxer.writeSampleData(muxerVideoTrack, encodedData, bufferInfo)
+                                outMuxer.writeSampleData(muxerVideoTrack, encodedData, bufferInfo)
                                 encodedVideoFrames++
                             }
-
-                            videoEncoder.releaseOutputBuffer(outIndex, false)
-                            if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
-                                break
-                            }
+                            encoder.releaseOutputBuffer(outIndex, false)
+                            if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) break
                         }
                     }
                 }
             }
 
-            // Step 2: Render and encode every animation frame
             for (f in 0 until totalFrames) {
-                onProgress(f + 1, totalFrames, "Encoding frame ${f + 1} / $totalFrames...")
-
-                drawingEngine.renderProjectToCanvas(
-                    targetCanvas = frameCanvas,
-                    project = project,
-                    globalFrame = f,
-                    showOnion = false,
-                    activeStroke = null,
-                    showTransformOverlay = false
-                )
+                onProgress(f + 1, totalFrames, "Encoding ${width}x${height} frame ${f + 1} / $totalFrames...")
+                renderFittedFrame(drawingEngine, project, f, frameBitmap, frameCanvas, config.scaleMode)
 
                 val surfaceCanvas = inputSurface.lockCanvas(null)
                 try {
@@ -166,14 +277,12 @@ class Mp4ExportEngine(private val context: Context) {
                 } finally {
                     inputSurface.unlockCanvasAndPost(surfaceCanvas)
                 }
-
                 drainVideoEncoder(endOfStream = false)
             }
 
             drainVideoEncoder(endOfStream = true)
             inputSurface.release()
 
-            // Step 3: Mux audio samples into the MP4 (if audio track was added)
             var audioIncluded = false
             if (muxerStarted && muxerAudioTrack >= 0 && audioExtractor != null) {
                 onProgress(totalFrames, totalFrames, "Muxing audio track...")
@@ -192,9 +301,7 @@ class Mp4ExportEngine(private val context: Context) {
                     audioInfo.presentationTimeUs = sampleTimeUs + audioStartOffsetUs
                     audioInfo.flags = if ((audioExtractor.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC) != 0) {
                         MediaCodec.BUFFER_FLAG_KEY_FRAME
-                    } else {
-                        0
-                    }
+                    } else 0
 
                     muxer.writeSampleData(muxerAudioTrack, audioBuf, audioInfo)
                     audioIncluded = true
@@ -202,9 +309,7 @@ class Mp4ExportEngine(private val context: Context) {
                 }
             }
 
-            if (muxerStarted) {
-                muxer.stop()
-            }
+            if (muxerStarted) muxer.stop()
             muxer.release()
             muxer = null
 
@@ -212,21 +317,21 @@ class Mp4ExportEngine(private val context: Context) {
             videoEncoder.release()
             videoEncoder = null
 
-            // Step 4: Save final MP4 to device Movies/DreamDroid
             onProgress(totalFrames, totalFrames, "Saving MP4 to Gallery...")
-            val (savedPath, savedUri) = saveToMoviesGallery(tempMp4)
+            val (savedPath, savedUri) = saveToMoviesGallery(tempMp4, width, height)
 
             return ExportResult(
                 success = true,
                 displayPath = savedPath,
                 contentUri = savedUri,
+                mimeType = "video/mp4",
                 audioIncluded = audioIncluded
             )
         } catch (e: Exception) {
             return ExportResult(
                 success = false,
                 displayPath = "",
-                errorMessage = e.message ?: "Export failed"
+                errorMessage = "Encoder error (${width}x${height}): ${e.message}. Try 1080p/1440p if device hardware encoder doesn't support 4K."
             )
         } finally {
             try { videoEncoder?.stop() } catch (_: Exception) {}
@@ -242,7 +347,6 @@ class Mp4ExportEngine(private val context: Context) {
 
     private data class PreparedAudio(
         val extractor: MediaExtractor,
-        val trackIndex: Int,
         val format: MediaFormat,
         val tempFile: File?
     )
@@ -270,10 +374,9 @@ class Mp4ExportEngine(private val context: Context) {
             val mime = format.getString(MediaFormat.KEY_MIME) ?: ""
             if (mime == MediaFormat.MIMETYPE_AUDIO_AAC) {
                 extractor.selectTrack(trackIdx)
-                return PreparedAudio(extractor, trackIdx, format, null)
+                return PreparedAudio(extractor, format, null)
             }
 
-            // Transcode non-AAC audio (e.g. MP3/WAV/OGG) to temp AAC (.m4a) for guaranteed MP4 compatibility
             extractor.selectTrack(trackIdx)
             val tempAac = transcodeAudioToAac(extractor, format, maxDurationUs)
             extractor.release()
@@ -283,7 +386,7 @@ class Mp4ExportEngine(private val context: Context) {
             aacExtractor.setDataSource(tempAac.absolutePath)
             if (aacExtractor.trackCount > 0) {
                 aacExtractor.selectTrack(0)
-                return PreparedAudio(aacExtractor, 0, aacExtractor.getTrackFormat(0), tempAac)
+                return PreparedAudio(aacExtractor, aacExtractor.getTrackFormat(0), tempAac)
             }
             aacExtractor.release()
             tempAac.delete()
@@ -320,9 +423,7 @@ class Mp4ExportEngine(private val context: Context) {
             decoder.start()
 
             val encFormat = MediaFormat.createAudioFormat(
-                MediaFormat.MIMETYPE_AUDIO_AAC,
-                sampleRate,
-                channelCount
+                MediaFormat.MIMETYPE_AUDIO_AAC, sampleRate, channelCount
             ).apply {
                 setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
                 setInteger(MediaFormat.KEY_BIT_RATE, 128_000)
@@ -346,7 +447,6 @@ class Mp4ExportEngine(private val context: Context) {
             val bytesPerSec = sampleRate * channelCount * 2L
 
             while (!encoderDone) {
-                // 1. Feed extractor -> decoder
                 if (!extractorDone) {
                     val inIdx = decoder.dequeueInputBuffer(5_000L)
                     if (inIdx >= 0) {
@@ -363,7 +463,6 @@ class Mp4ExportEngine(private val context: Context) {
                     }
                 }
 
-                // 2. Drain decoder -> feed encoder
                 if (!decoderDone) {
                     val outIdx = decoder.dequeueOutputBuffer(decInfo, 5_000L)
                     if (outIdx >= 0) {
@@ -399,7 +498,6 @@ class Mp4ExportEngine(private val context: Context) {
                     }
                 }
 
-                // 3. Drain encoder -> muxer
                 while (true) {
                     val encOutIdx = encoder.dequeueOutputBuffer(encInfo, 5_000L)
                     if (encOutIdx == MediaCodec.INFO_TRY_AGAIN_LATER) break
@@ -409,9 +507,7 @@ class Mp4ExportEngine(private val context: Context) {
                         muxerStarted = true
                     } else if (encOutIdx >= 0) {
                         val encOutBuf = encoder.getOutputBuffer(encOutIdx)!!
-                        if ((encInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0) {
-                            encInfo.size = 0
-                        }
+                        if ((encInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0) encInfo.size = 0
                         if (encInfo.size > 0 && muxerStarted) {
                             encOutBuf.position(encInfo.offset)
                             encOutBuf.limit(encInfo.offset + encInfo.size)
@@ -442,9 +538,9 @@ class Mp4ExportEngine(private val context: Context) {
         }
     }
 
-    private fun saveToMoviesGallery(sourceFile: File): Pair<String, Uri?> {
+    private fun saveToMoviesGallery(sourceFile: File, w: Int, h: Int): Pair<String, Uri?> {
         val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
-        val fileName = "DreamDroid_$timestamp.mp4"
+        val fileName = "DreamDroid_${w}x${h}_$timestamp.mp4"
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val values = ContentValues().apply {
@@ -457,9 +553,7 @@ class Mp4ExportEngine(private val context: Context) {
             val uri = resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
             if (uri != null) {
                 resolver.openOutputStream(uri)?.use { out ->
-                    FileInputStream(sourceFile).use { input ->
-                        input.copyTo(out)
-                    }
+                    FileInputStream(sourceFile).use { input -> input.copyTo(out) }
                 }
                 values.clear()
                 values.put(MediaStore.Video.Media.IS_PENDING, 0)
@@ -472,9 +566,37 @@ class Mp4ExportEngine(private val context: Context) {
         if (!outDir.exists()) outDir.mkdirs()
         val destFile = File(outDir, fileName)
         FileInputStream(sourceFile).use { input ->
-            FileOutputStream(destFile).use { out ->
-                input.copyTo(out)
+            FileOutputStream(destFile).use { out -> input.copyTo(out) }
+        }
+        return Pair(destFile.absolutePath, Uri.fromFile(destFile))
+    }
+
+    private fun savePngToPictures(bitmap: Bitmap, fileName: String, subFolder: String): Pair<String, Uri?> {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val values = ContentValues().apply {
+                put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
+                put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+                put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/$subFolder")
+                put(MediaStore.Images.Media.IS_PENDING, 1)
             }
+            val resolver = context.contentResolver
+            val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+            if (uri != null) {
+                resolver.openOutputStream(uri)?.use { out ->
+                    bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+                }
+                values.clear()
+                values.put(MediaStore.Images.Media.IS_PENDING, 0)
+                resolver.update(uri, values, null, null)
+                return Pair("Pictures/$subFolder/$fileName", uri)
+            }
+        }
+
+        val outDir = File(context.getExternalFilesDir(Environment.DIRECTORY_PICTURES), subFolder)
+        if (!outDir.exists()) outDir.mkdirs()
+        val destFile = File(outDir, fileName)
+        FileOutputStream(destFile).use { out ->
+            bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
         }
         return Pair(destFile.absolutePath, Uri.fromFile(destFile))
     }

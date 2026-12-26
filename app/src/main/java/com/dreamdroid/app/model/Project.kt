@@ -1,14 +1,90 @@
 package com.dreamdroid.app.model
 
 import android.graphics.Bitmap
+import android.graphics.Color
 import android.net.Uri
 import kotlin.math.roundToInt
 
+enum class CanvasAspectRatio(val label: String, val shortLabel: String, val wRatio: Float, val hRatio: Float) {
+    RATIO_16_9("16:9 (YouTube / Landscape)", "16:9", 16f, 9f),
+    RATIO_9_16("9:16 (Reels / Shorts / TikTok)", "9:16", 9f, 16f),
+    RATIO_1_1("1:1 (Instagram Square)", "1:1", 1f, 1f),
+    RATIO_4_5("4:5 (Instagram Portrait)", "4:5", 4f, 5f),
+    RATIO_4_3("4:3 (Classic / iPad)", "4:3", 4f, 3f),
+    RATIO_21_9("21:9 (Cinematic Widescreen)", "21:9", 21f, 9f),
+    CUSTOM("Custom Ratio / Size", "Custom", 16f, 9f)
+}
+
+enum class ResolutionTier(val label: String, val shortLabel: String, val shortEdgePx: Int, val bitrateBps: Int) {
+    HD_720("720p HD", "720p", 720, 6_000_000),
+    FHD_1080("1080p Full HD", "1080p", 1080, 12_000_000),
+    QHD_1440("1440p 2K QHD", "1440p", 1440, 20_000_000),
+    UHD_4K("2160p 4K UHD", "4K", 2160, 35_000_000)
+}
+
+object DimensionCalculator {
+    /**
+     * Computes H.264-safe (divisible by 16) width & height for any aspect ratio and quality tier up to 4K.
+     */
+    fun resolve(ratio: CanvasAspectRatio, tier: ResolutionTier, customW: Int = 1920, customH: Int = 1080): Pair<Int, Int> {
+        if (ratio == CanvasAspectRatio.CUSTOM) {
+            return Pair(align16(customW.coerceIn(256, 3840)), align16(customH.coerceIn(256, 3840)))
+        }
+        val base = tier.shortEdgePx.toFloat()
+        val rawW: Float
+        val rawH: Float
+        if (ratio.wRatio >= ratio.hRatio) {
+            rawH = base
+            rawW = base * (ratio.wRatio / ratio.hRatio)
+        } else {
+            rawW = base
+            rawH = base * (ratio.hRatio / ratio.wRatio)
+        }
+        // Cap longest edge at 3840 (4K UHD) for MediaCodec safety
+        val maxEdge = maxOf(rawW, rawH)
+        val scale = if (maxEdge > 3840f) 3840f / maxEdge else 1f
+        return Pair(
+            align16((rawW * scale).roundToInt().coerceIn(256, 3840)),
+            align16((rawH * scale).roundToInt().coerceIn(256, 3840))
+        )
+    }
+
+    fun align16(v: Int): Int {
+        val rounded = ((v + 8) / 16) * 16
+        return rounded.coerceAtLeast(16)
+    }
+
+    fun inferRatioLabel(w: Int, h: Int): String {
+        val r = w.toFloat() / h.coerceAtLeast(1).toFloat()
+        return when {
+            kotlin.math.abs(r - 16f / 9f) < 0.05f -> "16:9"
+            kotlin.math.abs(r - 9f / 16f) < 0.05f -> "9:16"
+            kotlin.math.abs(r - 1f) < 0.05f -> "1:1"
+            kotlin.math.abs(r - 4f / 5f) < 0.05f -> "4:5"
+            kotlin.math.abs(r - 4f / 3f) < 0.05f -> "4:3"
+            kotlin.math.abs(r - 21f / 9f) < 0.08f -> "21:9"
+            else -> "${w}x${h}"
+        }
+    }
+
+    fun inferQualityLabel(w: Int, h: Int): String {
+        val shortEdge = minOf(w, h)
+        return when {
+            shortEdge >= 2100 -> "4K"
+            shortEdge >= 1400 -> "1440p"
+            shortEdge >= 1000 -> "1080p"
+            else -> "720p"
+        }
+    }
+}
+
 data class AnimationProject(
     var name: String = "Untitled Dream",
-    val canvasWidth: Int = 1280,
-    val canvasHeight: Int = 720,
+    var canvasWidth: Int = 1920,
+    var canvasHeight: Int = 1080,
     var fps: Int = 12,
+    var backgroundColor: Int = Color.WHITE,
+    var symmetryMode: SymmetryMode = SymmetryMode.OFF,
     var currentPlayheadFrame: Int = 0,
     val tracks: MutableList<TimelineTrack> = mutableListOf(),
     var selectedTrackIndex: Int = 0,
@@ -41,9 +117,6 @@ data class AnimationProject(
             return maxOf(48, maxEnd)
         }
 
-    /**
-     * Exact frame count to export to MP4 (ends at the last clip's endFrame).
-     */
     val exportFrameCount: Int
         get() {
             val maxEnd = tracks
@@ -130,6 +203,28 @@ data class AnimationProject(
         return clip
     }
 
+    fun addTextTrack(text: String, color: Int, sizeSp: Float = 96f): TimelineClip {
+        val txtCount = tracks.count { it.type == TrackType.TEXT } + 1
+        val clip = TimelineClip(
+            name = text.take(10).ifBlank { "Text $txtCount" },
+            type = TrackType.TEXT,
+            startFrame = currentPlayheadFrame,
+            durationFrames = 24,
+            textContent = text,
+            textColor = color,
+            textSizeSp = sizeSp
+        )
+        val track = TimelineTrack(
+            name = "Txt $txtCount",
+            type = TrackType.TEXT,
+            clips = mutableListOf(clip)
+        )
+        tracks.add(track)
+        selectedTrackIndex = tracks.lastIndex
+        selectedClipId = clip.id
+        return clip
+    }
+
     fun addAudioTrack(name: String, uri: Uri, durationMs: Long): TimelineClip {
         val audCount = tracks.count { it.type == TrackType.AUDIO } + 1
         val durFrames = if (durationMs > 0L) {
@@ -150,7 +245,6 @@ data class AnimationProject(
             type = TrackType.AUDIO,
             clips = mutableListOf(clip)
         )
-        // Put audio track at the bottom (index 0) like Procreate Dreams
         tracks.add(0, track)
         selectedTrackIndex = 0
         selectedClipId = clip.id

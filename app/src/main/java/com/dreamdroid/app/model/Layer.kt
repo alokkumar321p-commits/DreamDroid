@@ -20,6 +20,7 @@ data class Layer(
     var opacity: Float = 1f,
     var blendMode: LayerBlendMode = LayerBlendMode.NORMAL,
     var isAlphaLocked: Boolean = false,
+    var isClippingMask: Boolean = false,
     val actions: MutableList<DrawAction> = mutableListOf(),
     var thumbnail: Bitmap? = null
 ) {
@@ -30,6 +31,7 @@ data class Layer(
             opacity = opacity,
             blendMode = blendMode,
             isAlphaLocked = isAlphaLocked,
+            isClippingMask = isClippingMask,
             actions = actions.map { it.deepCopy() }.toMutableList(),
             thumbnail = thumbnail?.copy(Bitmap.Config.ARGB_8888, false)
         )

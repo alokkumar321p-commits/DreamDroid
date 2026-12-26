@@ -119,9 +119,11 @@ class MainActivity : AppCompatActivity() {
         }
 
         binding.stageSurfaceView.onClipDragged = { newX, newY ->
-            val clip = project.selectedClip ?: return@onClipDragged
-            val cur = KeyframeInterpolator.evaluate(clip, project.currentPlayheadFrame)
-            applyTransformUpdate(clip, cur.copy(x = newX, y = newY))
+            val clip = project.selectedClip
+            if (clip != null) {
+                val cur = KeyframeInterpolator.evaluate(clip, project.currentPlayheadFrame)
+                applyTransformUpdate(clip, cur.copy(x = newX, y = newY))
+            }
         }
     }
 

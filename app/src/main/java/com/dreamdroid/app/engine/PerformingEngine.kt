@@ -24,9 +24,7 @@ class PerformingEngine {
 
     fun arm(enable: Boolean) {
         isArmed = enable
-        if (!enable) {
-            stopRecording()
-        }
+        if (!enable) stopRecording()
     }
 
     fun startRecording(initialState: TransformState, stageCenterX: Float, stageCenterY: Float) {
@@ -44,18 +42,16 @@ class PerformingEngine {
             y = liveState.y + (target.y - liveState.y) * a,
             scale = (liveState.scale + (target.scale - liveState.scale) * a).coerceIn(0.1f, 5.0f),
             rotation = liveState.rotation + (target.rotation - liveState.rotation) * a,
-            opacity = target.opacity.coerceIn(0f, 1f)
+            opacity = target.opacity.coerceIn(0f, 1f),
+            blurRadius = target.blurRadius.coerceIn(0f, 25f)
         )
         motionTrail.add(PointF(stageCenterX + liveState.x, stageCenterY + liveState.y))
-        if (motionTrail.size > 120) {
-            motionTrail.removeAt(0)
-        }
+        if (motionTrail.size > 120) motionTrail.removeAt(0)
         return liveState
     }
 
     fun recordCurrentFrame(clip: TimelineClip, globalFrame: Int) {
-        if (!isRecording) return
-        if (!clip.containsGlobalFrame(globalFrame)) return
+        if (!isRecording || !clip.containsGlobalFrame(globalFrame)) return
         clip.setOrUpdateKeyframe(globalFrame, liveState, EasingType.LINEAR)
     }
 

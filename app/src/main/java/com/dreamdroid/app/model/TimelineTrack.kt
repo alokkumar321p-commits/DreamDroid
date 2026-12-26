@@ -1,12 +1,14 @@
 package com.dreamdroid.app.model
 
 import android.graphics.Bitmap
+import android.graphics.Color
 import android.net.Uri
 import java.util.UUID
 
 enum class TrackType {
     DRAWING,
     IMAGE,
+    TEXT,
     AUDIO
 }
 
@@ -16,11 +18,16 @@ data class TimelineClip(
     val type: TrackType,
     var startFrame: Int = 0,
     var durationFrames: Int = 24,
-    // For DRAWING clips: 1 or more AnimationFrames (last frame holds if duration > frames.size)
+    // For DRAWING clips
     val drawingFrames: MutableList<AnimationFrame> = mutableListOf(),
-    // For IMAGE clips: imported PNG/JPEG bitmap
+    // For IMAGE clips
     val imageBitmap: Bitmap? = null,
-    // For AUDIO clips: imported audio file URI & duration
+    // For TEXT clips
+    var textContent: String = "",
+    var textColor: Int = Color.parseColor("#111111"),
+    var textSizeSp: Float = 96f,
+    var textBold: Boolean = true,
+    // For AUDIO clips
     val audioUri: Uri? = null,
     val audioDurationMs: Long = 0L,
     // Base transform when no keyframes exist
@@ -41,11 +48,16 @@ data class TimelineClip(
         return drawingFrames[local.coerceIn(0, drawingFrames.lastIndex)]
     }
 
-    fun getOrCreateDrawingFrameAt(globalFrame: Int): AnimationFrame? {
+    fun getOrCreateDrawingFrameAt(globalFrame: Int, duplicatePrev: Boolean = false): AnimationFrame? {
         if (type != TrackType.DRAWING) return null
         val local = (globalFrame - startFrame).coerceAtLeast(0)
         while (drawingFrames.size <= local) {
-            drawingFrames.add(AnimationFrame())
+            val nextFrame = if (duplicatePrev && drawingFrames.isNotEmpty()) {
+                drawingFrames.last().deepCopy()
+            } else {
+                AnimationFrame()
+            }
+            drawingFrames.add(nextFrame)
         }
         if (local >= durationFrames) {
             durationFrames = local + 1
@@ -67,6 +79,7 @@ data class TimelineClip(
             existing.scale = state.scale
             existing.rotation = state.rotation
             existing.opacity = state.opacity
+            existing.blurRadius = state.blurRadius
             existing.easing = easing
             return existing
         }
@@ -77,6 +90,7 @@ data class TimelineClip(
             scale = state.scale,
             rotation = state.rotation,
             opacity = state.opacity,
+            blurRadius = state.blurRadius,
             easing = easing
         )
         keyframes.add(kf)
@@ -87,6 +101,69 @@ data class TimelineClip(
     fun removeKeyframeAt(globalFrame: Int): Boolean {
         val local = globalFrame - startFrame
         return keyframes.removeAll { it.localFrame == local }
+    }
+
+    fun deepCopy(newStartFrame: Int = endFrame): TimelineClip {
+        return TimelineClip(
+            name = "$name Copy",
+            type = type,
+            startFrame = newStartFrame,
+            durationFrames = durationFrames,
+            drawingFrames = drawingFrames.map { it.deepCopy() }.toMutableList(),
+            imageBitmap = imageBitmap,
+            textContent = textContent,
+            textColor = textColor,
+            textSizeSp = textSizeSp,
+            textBold = textBold,
+            audioUri = audioUri,
+            audioDurationMs = audioDurationMs,
+            baseTransform = baseTransform.copy(),
+            keyframes = keyframes.map { it.copy() }.toMutableList()
+        )
+    }
+
+    fun splitAt(globalFrame: Int): TimelineClip? {
+        if (globalFrame <= startFrame || globalFrame >= endFrame) return null
+        val leftDur = globalFrame - startFrame
+        val rightDur = endFrame - globalFrame
+
+        val rightFrames = mutableListOf<AnimationFrame>()
+        if (type == TrackType.DRAWING && drawingFrames.isNotEmpty()) {
+            for (i in leftDur until drawingFrames.size) {
+                rightFrames.add(drawingFrames[i].deepCopy())
+            }
+            if (rightFrames.isEmpty()) {
+                rightFrames.add(drawingFrames.last().deepCopy())
+            }
+            while (drawingFrames.size > leftDur) {
+                drawingFrames.removeAt(drawingFrames.lastIndex)
+            }
+        }
+
+        val rightKfs = keyframes
+            .filter { it.localFrame >= leftDur }
+            .map { it.copy(localFrame = it.localFrame - leftDur) }
+            .toMutableList()
+        keyframes.removeAll { it.localFrame >= leftDur }
+
+        durationFrames = leftDur
+
+        return TimelineClip(
+            name = "$name (2)",
+            type = type,
+            startFrame = globalFrame,
+            durationFrames = rightDur,
+            drawingFrames = rightFrames,
+            imageBitmap = imageBitmap,
+            textContent = textContent,
+            textColor = textColor,
+            textSizeSp = textSizeSp,
+            textBold = textBold,
+            audioUri = audioUri,
+            audioDurationMs = audioDurationMs,
+            baseTransform = baseTransform.copy(),
+            keyframes = rightKfs
+        )
     }
 }
 

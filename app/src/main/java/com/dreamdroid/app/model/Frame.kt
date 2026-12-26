@@ -1,6 +1,7 @@
 package com.dreamdroid.app.model
 
 import android.graphics.Bitmap
+import android.graphics.Matrix
 import java.util.UUID
 
 data class AnimationFrame(
@@ -53,6 +54,40 @@ data class AnimationFrame(
         lower.actions.addAll(upper.actions)
         activeLayerIndex -= 1
         return true
+    }
+
+    fun flipActiveLayer(horizontal: Boolean, stageWidth: Int, stageHeight: Int) {
+        val layer = activeLayer
+        val newActions = layer.actions.map { action ->
+            when (action) {
+                is Stroke -> action.copy(
+                    points = action.points.map { p ->
+                        p.copy(
+                            x = if (horizontal) stageWidth - p.x else p.x,
+                            y = if (!horizontal) stageHeight - p.y else p.y
+                        )
+                    }.toMutableList()
+                )
+                is ShapeAction -> action.copy(
+                    x1 = if (horizontal) stageWidth - action.x1 else action.x1,
+                    y1 = if (!horizontal) stageHeight - action.y1 else action.y1,
+                    x2 = if (horizontal) stageWidth - action.x2 else action.x2,
+                    y2 = if (!horizontal) stageHeight - action.y2 else action.y2
+                )
+                is FillAction -> {
+                    val m = Matrix().apply {
+                        if (horizontal) postScale(-1f, 1f, action.bitmap.width * 0.5f, action.bitmap.height * 0.5f)
+                        else postScale(1f, -1f, action.bitmap.width * 0.5f, action.bitmap.height * 0.5f)
+                    }
+                    val flipped = Bitmap.createBitmap(
+                        action.bitmap, 0, 0, action.bitmap.width, action.bitmap.height, m, true
+                    )
+                    action.copy(bitmap = flipped)
+                }
+            }
+        }
+        layer.actions.clear()
+        layer.actions.addAll(newActions)
     }
 
     fun deepCopy(): AnimationFrame {

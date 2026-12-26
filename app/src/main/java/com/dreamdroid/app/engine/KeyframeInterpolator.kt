@@ -26,7 +26,8 @@ object KeyframeInterpolator {
                     y = lerp(k0.y, k1.y, t),
                     scale = lerp(k0.scale, k1.scale, t),
                     rotation = lerp(k0.rotation, k1.rotation, t),
-                    opacity = lerp(k0.opacity, k1.opacity, t).coerceIn(0f, 1f)
+                    opacity = lerp(k0.opacity, k1.opacity, t).coerceIn(0f, 1f),
+                    blurRadius = lerp(k0.blurRadius, k1.blurRadius, t).coerceIn(0f, 25f)
                 )
             }
         }

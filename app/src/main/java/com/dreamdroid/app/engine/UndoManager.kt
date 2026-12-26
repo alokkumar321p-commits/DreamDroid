@@ -2,7 +2,7 @@ package com.dreamdroid.app.engine
 
 import com.dreamdroid.app.model.DrawAction
 
-class UndoManager(private val maxHistory: Int = 60) {
+class UndoManager(private val maxHistory: Int = 80) {
     private val undoStacks = mutableMapOf<String, ArrayDeque<DrawAction>>()
     private val redoStacks = mutableMapOf<String, ArrayDeque<DrawAction>>()
 
@@ -11,14 +11,11 @@ class UndoManager(private val maxHistory: Int = 60) {
     fun recordAction(key: String, action: DrawAction) {
         val undo = undoStacks.getOrPut(key) { ArrayDeque() }
         undo.addLast(action)
-        if (undo.size > maxHistory) {
-            undo.removeFirst()
-        }
+        if (undo.size > maxHistory) undo.removeFirst()
         redoStacks[key]?.clear()
     }
 
     fun canUndo(currentActionCount: Int): Boolean = currentActionCount > 0
-
     fun canRedo(key: String): Boolean = redoStacks[key]?.isNotEmpty() == true
 
     fun undo(key: String, actions: MutableList<DrawAction>): Boolean {
@@ -42,9 +39,8 @@ class UndoManager(private val maxHistory: Int = 60) {
         redoStacks.remove(key)
     }
 
-    fun clearFrame(frameId: String) {
-        val prefix = "${frameId}_"
-        undoStacks.keys.removeAll { it.startsWith(prefix) }
-        redoStacks.keys.removeAll { it.startsWith(prefix) }
+    fun clearAll() {
+        undoStacks.clear()
+        redoStacks.clear()
     }
 }
