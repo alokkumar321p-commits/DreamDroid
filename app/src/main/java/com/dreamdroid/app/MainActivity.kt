@@ -17,6 +17,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.dreamdroid.app.databinding.ActivityMainBinding
 import com.dreamdroid.app.engine.KeyframeInterpolator
+import com.dreamdroid.app.engine.PerformingEngine
 import com.dreamdroid.app.engine.PlaybackEngine
 import com.dreamdroid.app.engine.UndoManager
 import com.dreamdroid.app.model.*
@@ -29,6 +30,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var binding: ActivityMainBinding
     private val project = AnimationProject()
     private val undoManager = UndoManager()
+    private val performingEngine = PerformingEngine()
     private lateinit var playbackEngine: PlaybackEngine
     private lateinit var layersAdapter: LayersAdapter
 
@@ -57,6 +59,7 @@ class MainActivity : AppCompatActivity() {
         setupKeyframeInspector()
         setupToolbar()
         setupSliders()
+        setupPerforming()
         setupPlayback()
 
         updateSwatchColor(binding.stageSurfaceView.brushSettings.color)
@@ -69,6 +72,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun setupStage() {
         binding.stageSurfaceView.initProject(project)
+        binding.stageSurfaceView.performingEngine = performingEngine
 
         binding.stageSurfaceView.onActionFinished = { action ->
             val frame = project.activeDrawingFrame
@@ -94,7 +98,7 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
         }
 
-        binding.stageSurfaceView.onClipDragged = onClipDragged@{ newX, newY ->
+        binding.stageSurfaceView.onClipDragged = { newX, newY ->
             val clip = project.selectedClip ?: return@onClipDragged
             val cur = KeyframeInterpolator.evaluate(clip, project.currentPlayheadFrame)
             applyTransformUpdate(clip, cur.copy(x = newX, y = newY))
@@ -509,6 +513,7 @@ class MainActivity : AppCompatActivity() {
         binding.btnResetView.setOnClickListener { binding.stageSurfaceView.resetView() }
 
         binding.btnBrush.setOnClickListener {
+            if (performingEngine.isArmed) togglePerformMode(false)
             if (binding.stageSurfaceView.brushSettings.toolType == ToolType.BRUSH) {
                 openBrushLibrary()
             } else {
@@ -520,16 +525,19 @@ class MainActivity : AppCompatActivity() {
         binding.tvBrushPresetChip.setOnClickListener { openBrushLibrary() }
 
         binding.btnEraser.setOnClickListener {
+            if (performingEngine.isArmed) togglePerformMode(false)
             binding.stageSurfaceView.brushSettings.toolType = ToolType.ERASER
             updateToolIcons()
         }
 
         binding.btnFill.setOnClickListener {
+            if (performingEngine.isArmed) togglePerformMode(false)
             binding.stageSurfaceView.brushSettings.toolType = ToolType.FILL
             updateToolIcons()
         }
 
         binding.btnEyedropper.setOnClickListener {
+            if (performingEngine.isArmed) togglePerformMode(false)
             binding.stageSurfaceView.brushSettings.toolType = ToolType.EYEDROPPER
             updateToolIcons()
         }
@@ -627,10 +635,112 @@ class MainActivity : AppCompatActivity() {
         })
     }
 
+    private fun setupPerforming() {
+        binding.btnPerformMode.setOnClickListener {
+            togglePerformMode(!performingEngine.isArmed)
+        }
+
+        binding.btnPerformSmoothing.setOnClickListener {
+            val mode = performingEngine.cycleSmoothing()
+            binding.btnPerformSmoothing.text = mode.label
+        }
+
+        binding.btnPerformClearKeys.setOnClickListener {
+            val clip = project.selectedClip ?: return@setOnClickListener
+            clip.keyframes.clear()
+            syncKeyframeInspector()
+            binding.multiTrackTimelineView.invalidate()
+            binding.stageSurfaceView.invalidateStageCache()
+            Toast.makeText(this, "Keyframes cleared — ready to re-perform", Toast.LENGTH_SHORT).show()
+        }
+
+        binding.stageSurfaceView.onPerformTouchStart = { initialState ->
+            val clip = project.selectedClip
+            if (clip != null && performingEngine.isArmed) {
+                val cx = project.canvasWidth * 0.5f
+                val cy = project.canvasHeight * 0.5f
+                performingEngine.startRecording(initialState, cx, cy)
+                performingEngine.recordCurrentFrame(clip, project.currentPlayheadFrame)
+                binding.tvPerformStatus.text = "● REC F${project.currentPlayheadFrame + 1}"
+
+                if (!playbackEngine.isPlaying) {
+                    playbackEngine.start { project.fps }
+                    binding.stageSurfaceView.isPlaying = true
+                    binding.btnPlayPause.setImageResource(R.drawable.ic_pause)
+                }
+                binding.multiTrackTimelineView.invalidate()
+                binding.stageSurfaceView.invalidateStageCache()
+            }
+        }
+
+        binding.stageSurfaceView.onPerformTransformUpdate = { targetState ->
+            val clip = project.selectedClip
+            if (clip != null && performingEngine.isRecording) {
+                val cx = project.canvasWidth * 0.5f
+                val cy = project.canvasHeight * 0.5f
+                performingEngine.updateLiveTransform(targetState, cx, cy)
+                performingEngine.recordCurrentFrame(clip, project.currentPlayheadFrame)
+                binding.stageSurfaceView.invalidateStageCache()
+            }
+        }
+
+        binding.stageSurfaceView.onPerformTouchEnd = {
+            if (performingEngine.isRecording) {
+                finishPerformRecording()
+            }
+        }
+    }
+
+    private fun togglePerformMode(enable: Boolean) {
+        if (playbackEngine.isPlaying) stopPlayback()
+        performingEngine.arm(enable)
+        binding.performHudPanel.visibility = if (enable) View.VISIBLE else View.GONE
+        if (enable) {
+            binding.stageSurfaceView.brushSettings.toolType = ToolType.TRANSFORM
+            updateToolIcons()
+            binding.btnPerformMode.setBackgroundResource(R.drawable.bg_perform_active)
+            binding.btnPerformMode.setTextColor(Color.WHITE)
+            binding.tvPerformStatus.text = "● PERFORM READY"
+            Toast.makeText(this, "Touch & drag clip on stage to record live!", Toast.LENGTH_SHORT).show()
+        } else {
+            binding.btnPerformMode.setBackgroundResource(R.drawable.bg_tool_pill)
+            binding.btnPerformMode.setTextColor(ContextCompat.getColor(this, R.color.accent_danger))
+        }
+        binding.stageSurfaceView.invalidateStageCache()
+    }
+
+    private fun finishPerformRecording() {
+        performingEngine.stopRecording()
+        stopPlayback()
+        binding.tvPerformStatus.text = "● PERFORM READY"
+        syncKeyframeInspector()
+        binding.multiTrackTimelineView.invalidate()
+        binding.stageSurfaceView.invalidateStageCache()
+        Toast.makeText(this, "Performance recorded! Tap Play to preview", Toast.LENGTH_SHORT).show()
+    }
+
     private fun setupPlayback() {
         playbackEngine = PlaybackEngine(lifecycleScope) {
             val total = project.totalFrames.coerceAtLeast(1)
-            project.currentPlayheadFrame = (project.currentPlayheadFrame + 1) % total
+            if (performingEngine.isRecording) {
+                val clip = project.selectedClip
+                if (clip != null) {
+                    performingEngine.recordCurrentFrame(clip, project.currentPlayheadFrame)
+                    val nextFrame = project.currentPlayheadFrame + 1
+                    if (nextFrame >= clip.endFrame) {
+                        // Stop automatically at end of clip during live performing
+                        finishPerformRecording()
+                        return@PlaybackEngine
+                    }
+                    project.currentPlayheadFrame = nextFrame
+                } else {
+                    finishPerformRecording()
+                    return@PlaybackEngine
+                }
+                binding.tvPerformStatus.text = "● REC F${project.currentPlayheadFrame + 1}"
+            } else {
+                project.currentPlayheadFrame = (project.currentPlayheadFrame + 1) % total
+            }
             binding.multiTrackTimelineView.ensurePlayheadVisible()
             onPlayheadUpdated()
         }

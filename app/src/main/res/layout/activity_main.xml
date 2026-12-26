@@ -171,6 +171,57 @@
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toBottomOf="@id/topToolbarScroll" />
 
+    <!-- Live Performing Mode HUD Banner (Top-Center of Stage) -->
+    <LinearLayout
+        android:id="@+id/performHudPanel"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="10dp"
+        android:background="@drawable/bg_panel_dark"
+        android:elevation="8dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingHorizontal="10dp"
+        android:paddingVertical="6dp"
+        android:visibility="gone"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/topToolbarScroll">
+
+        <TextView
+            android:id="@+id/tvPerformStatus"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="● PERFORM READY"
+            android:textColor="@color/accent_danger"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/btnPerformSmoothing"
+            android:layout_width="wrap_content"
+            android:layout_height="24dp"
+            android:layout_marginStart="8dp"
+            android:background="@drawable/bg_tool_pill"
+            android:gravity="center"
+            android:paddingHorizontal="8dp"
+            android:text="Smooth: Med"
+            android:textColor="@color/text_primary"
+            android:textSize="10sp" />
+
+        <TextView
+            android:id="@+id/btnPerformClearKeys"
+            android:layout_width="wrap_content"
+            android:layout_height="24dp"
+            android:layout_marginStart="6dp"
+            android:background="@drawable/bg_tool_pill"
+            android:gravity="center"
+            android:paddingHorizontal="8dp"
+            android:text="Clear Keys"
+            android:textColor="@color/accent_amber"
+            android:textSize="10sp" />
+    </LinearLayout>
+
     <!-- Floating Brush Preset + Size & Opacity Controls (Left Side - visible when Drawing) -->
     <LinearLayout
         android:id="@+id/brushControlPanel"
@@ -680,6 +731,19 @@
                 <View
                     android:layout_width="10dp"
                     android:layout_height="1dp" />
+
+                <TextView
+                    android:id="@+id/btnPerformMode"
+                    android:layout_width="wrap_content"
+                    android:layout_height="28dp"
+                    android:layout_marginEnd="6dp"
+                    android:background="@drawable/bg_tool_pill"
+                    android:gravity="center"
+                    android:paddingHorizontal="9dp"
+                    android:text="● Perform"
+                    android:textColor="@color/accent_danger"
+                    android:textSize="11sp"
+                    android:textStyle="bold" />
 
                 <TextView
                     android:id="@+id/btnAddDrawTrack"

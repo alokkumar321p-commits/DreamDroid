@@ -52,9 +52,17 @@ class DrawingEngine(
         pathEffect = DashPathEffect(floatArrayOf(14f, 10f), 0f)
     }
 
-    private val pivotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+private val pivotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
         color = Color.parseColor("#F59E0B")
+    }
+
+    private val performTrailPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 4f
+        strokeCap = Paint.Cap.ROUND
+        color = Color.parseColor("#CCEF4444")
+        pathEffect = DashPathEffect(floatArrayOf(10f, 10f), 0f)
     }
 
     private val layerBuffer: Bitmap = Bitmap.createBitmap(stageWidth, stageHeight, Bitmap.Config.ARGB_8888)
@@ -192,7 +200,8 @@ class DrawingEngine(
         project: AnimationProject,
         showOnion: Boolean,
         activeStroke: Stroke?,
-        showTransformOverlay: Boolean
+        showTransformOverlay: Boolean,
+        performTrail: List<PointF>? = null
     ) {
         if (activeStroke != null) {
             // Re-composite live when actively drawing so transforms, blend modes, eraser & alpha lock stay exact
@@ -223,6 +232,16 @@ class DrawingEngine(
 
         // O(1) GPU blit during 2-finger zoom/pan/rotate
         targetCanvas.drawBitmap(stageCache, 0f, 0f, blitPaint)
+
+        // Draw live Performing motion trail on top
+        if (performTrail != null && performTrail.size >= 2) {
+            tempPath.reset()
+            tempPath.moveTo(performTrail[0].x, performTrail[0].y)
+            for (i in 1 until performTrail.size) {
+                tempPath.lineTo(performTrail[i].x, performTrail[i].y)
+            }
+            targetCanvas.drawPath(tempPath, performTrailPaint)
+        }
     }
 
     private fun applyClipTransform(canvas: Canvas, tr: TransformState) {

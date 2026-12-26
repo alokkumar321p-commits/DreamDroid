@@ -11,8 +11,8 @@ android {
         applicationId = "com.dreamdroid.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 3
-        versionName = "3.0-m3"
+        versionCode = 4
+        versionName = "4.0-m4"
     }
 
     buildTypes {

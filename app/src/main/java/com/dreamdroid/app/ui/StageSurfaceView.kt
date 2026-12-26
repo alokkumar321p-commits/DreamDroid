@@ -11,8 +11,10 @@ import android.view.SurfaceView
 import com.dreamdroid.app.engine.DrawingEngine
 import com.dreamdroid.app.engine.FloodFillEngine
 import com.dreamdroid.app.engine.KeyframeInterpolator
+import com.dreamdroid.app.engine.PerformingEngine
 import com.dreamdroid.app.model.*
 import com.dreamdroid.app.util.CanvasTransform
+import kotlin.math.atan2
 import kotlin.math.hypot
 
 class StageSurfaceView @JvmOverloads constructor(
@@ -24,6 +26,7 @@ class StageSurfaceView @JvmOverloads constructor(
     var brushSettings: BrushSettings = BrushSettings()
     var onionSkinEnabled: Boolean = true
     var isPlaying: Boolean = false
+    var performingEngine: PerformingEngine? = null
 
     var onActionFinished: ((DrawAction) -> Unit)? = null
     var onColorSampled: ((Int) -> Unit)? = null
@@ -31,6 +34,11 @@ class StageSurfaceView @JvmOverloads constructor(
     var onThreeFingerTapRedo: (() -> Unit)? = null
     var onClipDragged: ((Float, Float) -> Unit)? = null
     var onCannotDrawHint: ((String) -> Unit)? = null
+
+    // Live Performing callbacks
+    var onPerformTouchStart: ((TransformState) -> Unit)? = null
+    var onPerformTransformUpdate: ((TransformState) -> Unit)? = null
+    var onPerformTouchEnd: (() -> Unit)? = null
 
     private val transform = CanvasTransform()
     private var drawingEngine: DrawingEngine? = null
@@ -40,11 +48,17 @@ class StageSurfaceView @JvmOverloads constructor(
     private var activeStroke: Stroke? = null
     private var lastVelocity = 0f
 
-    // Direct clip drag state in TRANSFORM mode
+    // Direct clip drag state (Transform & Perform modes)
     private var dragStartStageX = 0f
     private var dragStartStageY = 0f
-    private var dragInitialClipX = 0f
-    private var dragInitialClipY = 0f
+    private var dragInitialState = TransformState()
+
+    // 2-finger Perform scale/rotate state
+    private var perform2FStartDist = 1f
+    private var perform2FStartAngle = 0f
+    private var perform2FStartMidX = 0f
+    private var perform2FStartMidY = 0f
+    private var perform2FBaseState = TransformState()
 
     // VSync frame coalescing
     private var renderScheduled = false
@@ -53,7 +67,7 @@ class StageSurfaceView @JvmOverloads constructor(
         renderStageNow()
     }
 
-    private enum class TouchMode { NONE, DRAW, GESTURE, TRANSFORM_DRAG }
+    private enum class TouchMode { NONE, DRAW, GESTURE, TRANSFORM_DRAG, PERFORM_1F, PERFORM_2F }
     private var touchMode = TouchMode.NONE
     private var gesturePointerId0 = MotionEvent.INVALID_POINTER_ID
     private var gesturePointerId1 = MotionEvent.INVALID_POINTER_ID
@@ -71,6 +85,11 @@ class StageSurfaceView @JvmOverloads constructor(
         style = Paint.Style.STROKE
         strokeWidth = 2f
         color = Color.parseColor("#3A3A48")
+    }
+    private val performBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 6f
+        color = Color.parseColor("#EF4444")
     }
 
     init {
@@ -137,6 +156,7 @@ class StageSurfaceView @JvmOverloads constructor(
     private fun renderStageNow() {
         if (!isSurfaceReady) return
         val engine = drawingEngine ?: return
+        val perf = performingEngine
         var canvas: Canvas? = null
         try {
             canvas = try {
@@ -155,18 +175,21 @@ class StageSurfaceView @JvmOverloads constructor(
                 canvas.clipRect(stageRect)
 
                 val showOnion = onionSkinEnabled && !isPlaying
-                val showOverlay = brushSettings.toolType == ToolType.TRANSFORM && !isPlaying
+                val showOverlay = (brushSettings.toolType == ToolType.TRANSFORM || perf?.isArmed == true) &&
+                    (!isPlaying || perf?.isRecording == true)
 
                 engine.renderStageFast(
                     targetCanvas = canvas,
                     project = project,
                     showOnion = showOnion,
                     activeStroke = activeStroke,
-                    showTransformOverlay = showOverlay
+                    showTransformOverlay = showOverlay,
+                    performTrail = if (perf?.isRecording == true) perf.motionTrail else null
                 )
                 canvas.restore()
 
-                canvas.drawRect(stageRect, stageBorderPaint)
+                val borderPaint = if (perf?.isArmed == true) performBorderPaint else stageBorderPaint
+                canvas.drawRect(stageRect, borderPaint)
                 canvas.restore()
             }
         } finally {
@@ -176,10 +199,6 @@ class StageSurfaceView @JvmOverloads constructor(
         }
     }
 
-    /**
-     * Converts screen coordinates into the selected clip's local drawing coordinates
-     * (accounting for both Canvas zoom/pan/rotate AND Clip keyframe transform).
-     */
     private fun screenToActiveClipLocal(screenX: Float, screenY: Float): PointF {
         val stagePt = transform.screenToStage(screenX, screenY)
         val clip = project.selectedClip ?: return stagePt
@@ -203,6 +222,13 @@ class StageSurfaceView @JvmOverloads constructor(
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        val perf = performingEngine
+
+        // 1. LIVE PERFORMING MODE TOUCH HANDLING
+        if (perf != null && perf.isArmed) {
+            return handlePerformTouchEvent(event, perf)
+        }
+
         if (isPlaying && event.pointerCount < 2) {
             return true
         }
@@ -237,11 +263,9 @@ class StageSurfaceView @JvmOverloads constructor(
                             val clip = project.selectedClip
                             if (clip != null && clip.containsGlobalFrame(project.currentPlayheadFrame)) {
                                 val st = transform.screenToStage(event.x, event.y)
-                                val cur = KeyframeInterpolator.evaluate(clip, project.currentPlayheadFrame)
+                                dragInitialState = KeyframeInterpolator.evaluate(clip, project.currentPlayheadFrame)
                                 dragStartStageX = st.x
                                 dragStartStageY = st.y
-                                dragInitialClipX = cur.x
-                                dragInitialClipY = cur.y
                                 touchMode = TouchMode.TRANSFORM_DRAG
                             } else {
                                 touchMode = TouchMode.NONE
@@ -293,8 +317,8 @@ class StageSurfaceView @JvmOverloads constructor(
                     }
                 } else if (touchMode == TouchMode.TRANSFORM_DRAG && event.pointerCount == 1) {
                     val st = transform.screenToStage(event.x, event.y)
-                    val newX = dragInitialClipX + (st.x - dragStartStageX)
-                    val newY = dragInitialClipY + (st.y - dragStartStageY)
+                    val newX = dragInitialState.x + (st.x - dragStartStageX)
+                    val newY = dragInitialState.y + (st.y - dragStartStageY)
                     onClipDragged?.invoke(newX, newY)
                 } else if (touchMode == TouchMode.DRAW && event.pointerCount == 1) {
                     for (h in 0 until event.historySize) {
@@ -336,6 +360,94 @@ class StageSurfaceView @JvmOverloads constructor(
                 maxPointersInGesture = 0
                 gesturePointerId0 = MotionEvent.INVALID_POINTER_ID
                 gesturePointerId1 = MotionEvent.INVALID_POINTER_ID
+            }
+        }
+        return true
+    }
+
+    private fun handlePerformTouchEvent(event: MotionEvent, perf: PerformingEngine): Boolean {
+        val clip = project.selectedClip
+        if (clip == null) {
+            onCannotDrawHint?.invoke("Select a clip to Perform")
+            return true
+        }
+
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                if (!clip.containsGlobalFrame(project.currentPlayheadFrame)) {
+                    onCannotDrawHint?.invoke("Move playhead onto the selected clip to Perform")
+                    return true
+                }
+                val st = transform.screenToStage(event.x, event.y)
+                dragStartStageX = st.x
+                dragStartStageY = st.y
+                dragInitialState = KeyframeInterpolator.evaluate(clip, project.currentPlayheadFrame)
+                touchMode = TouchMode.PERFORM_1F
+                onPerformTouchStart?.invoke(dragInitialState)
+            }
+
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                if (event.pointerCount >= 2 && (touchMode == TouchMode.PERFORM_1F || touchMode == TouchMode.PERFORM_2F)) {
+                    val p0 = transform.screenToStage(event.getX(0), event.getY(0))
+                    val p1 = transform.screenToStage(event.getX(1), event.getY(1))
+                    perform2FStartMidX = (p0.x + p1.x) * 0.5f
+                    perform2FStartMidY = (p0.y + p1.y) * 0.5f
+                    perform2FStartDist = hypot((p1.x - p0.x).toDouble(), (p1.y - p0.y).toDouble()).toFloat().coerceAtLeast(10f)
+                    perform2FStartAngle = Math.toDegrees(atan2((p1.y - p0.y).toDouble(), (p1.x - p0.x).toDouble())).toFloat()
+                    perform2FBaseState = perf.getCurrentLiveState()
+                    touchMode = TouchMode.PERFORM_2F
+                }
+            }
+
+            MotionEvent.ACTION_MOVE -> {
+                if (touchMode == TouchMode.PERFORM_1F && event.pointerCount == 1) {
+                    val st = transform.screenToStage(event.x, event.y)
+                    val cur = perf.getCurrentLiveState()
+                    val target = cur.copy(
+                        x = dragInitialState.x + (st.x - dragStartStageX),
+                        y = dragInitialState.y + (st.y - dragStartStageY)
+                    )
+                    onPerformTransformUpdate?.invoke(target)
+                } else if (touchMode == TouchMode.PERFORM_2F && event.pointerCount >= 2) {
+                    val p0 = transform.screenToStage(event.getX(0), event.getY(0))
+                    val p1 = transform.screenToStage(event.getX(1), event.getY(1))
+                    val midX = (p0.x + p1.x) * 0.5f
+                    val midY = (p0.y + p1.y) * 0.5f
+                    val dist = hypot((p1.x - p0.x).toDouble(), (p1.y - p0.y).toDouble()).toFloat().coerceAtLeast(10f)
+                    val angle = Math.toDegrees(atan2((p1.y - p0.y).toDouble(), (p1.x - p0.x).toDouble())).toFloat()
+
+                    var deltaAngle = angle - perform2FStartAngle
+                    while (deltaAngle > 180f) deltaAngle -= 360f
+                    while (deltaAngle < -180f) deltaAngle += 360f
+
+                    val scaleRatio = dist / perform2FStartDist
+                    val target = perform2FBaseState.copy(
+                        x = perform2FBaseState.x + (midX - perform2FStartMidX),
+                        y = perform2FBaseState.y + (midY - perform2FStartMidY),
+                        scale = (perform2FBaseState.scale * scaleRatio).coerceIn(0.15f, 4.0f),
+                        rotation = perform2FBaseState.rotation + deltaAngle
+                    )
+                    onPerformTransformUpdate?.invoke(target)
+                }
+            }
+
+            MotionEvent.ACTION_POINTER_UP -> {
+                if (touchMode == TouchMode.PERFORM_2F && event.pointerCount == 2) {
+                    // Seamlessly hand back to 1-finger drag on the remaining finger
+                    val remainingIdx = if (event.actionIndex == 0) 1 else 0
+                    val st = transform.screenToStage(event.getX(remainingIdx), event.getY(remainingIdx))
+                    dragStartStageX = st.x
+                    dragStartStageY = st.y
+                    dragInitialState = perf.getCurrentLiveState()
+                    touchMode = TouchMode.PERFORM_1F
+                }
+            }
+
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                if (touchMode == TouchMode.PERFORM_1F || touchMode == TouchMode.PERFORM_2F) {
+                    onPerformTouchEnd?.invoke()
+                }
+                touchMode = TouchMode.NONE
             }
         }
         return true
