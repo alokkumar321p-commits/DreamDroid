@@ -11,8 +11,8 @@ android {
         applicationId = "com.dreamdroid.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 8
-        versionName = "6.2-pro"
+        versionCode = 9
+        versionName = "7.0-dreams2"
     }
 
     buildTypes {

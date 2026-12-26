@@ -1,15 +1,9 @@
-# DreamDroid (Milestone 5 — Complete Release)
+# DreamDroid 2.0 (v7.0 — Procreate Dreams 2.0 UI Overhaul)
 
-Procreate Dreams-inspired 2D animation Android app built with Kotlin, Gradle, SurfaceView, MediaCodec, and MediaMuxer.
+Procreate Dreams 2.0 & 2.1-inspired 2D animation studio for Android (Kotlin + SurfaceView + MediaCodec + MediaMuxer).
 
-## All 5 Milestones Complete
-1. **Milestone 1**: Dark minimal UI, GPU-accelerated 2-finger Zoom/Pan/Rotate, velocity-based smooth brush & eraser, size/opacity sliders, HSV color picker, Undo/Redo, Onion Skinning, Flipbook playback (8/12/24 FPS).
-2. **Milestone 2**: Multi-Layer Panel (Add/Dup/Delete/Reorder/Merge, Visibility, Opacity, 6 Blend Modes, Alpha Lock), 5 Brush Presets (Studio Pen, Monoline, Soft Airbrush, Sketch Pencil, Marker), Paint Bucket Fill, Eyedropper, 2/3-finger tap Undo/Redo.
-3. **Milestone 3**: Multi-Track Timeline (Drawing + PNG/Image tracks), draggable playhead, clip drag & left/right trim handles, Keyframe Animation (Move, Scale, Rotation, Opacity with Linear / Ease In / Ease Out / Ease In-Out).
-4. **Milestone 4**: Live "Performing" Mode (`● Perform`) — touch & drag with 1 or 2 fingers to record realtime movement, scale, and rotation directly into keyframes with live motion trail and smoothing.
-5. **Milestone 5**: Background Audio Track (`+ Audio`) with timeline playback sync & mute toggle, plus Direct **MP4 Export** (`Export MP4`) via Android `MediaCodec` (H.264 + AAC) & `MediaMuxer`, saving straight to `Movies/DreamDroid/`.
-
-## Build APK via GitHub Actions
-1. Push/upload all files from `DreamDroid/` to your GitHub repository.
-2. Open the **Actions** tab -> **Build DreamDroid Debug APK**.
-3. Download **DreamDroid-Milestone5-Debug-APK** from Artifacts.
+## What's New in v7.0
+- **Theater Home Gallery**: Launch into a clean dark Theater gallery with project cards, rename/delete, and a **`+ New Movie`** preset wizard (16:9, 9:16, 1:1, 4:5, 4:3, 21:9, Custom up to 4K, FPS, and **Create Flipbook** vs **Create Empty**).
+- **Minimal Timeline Workspace**: Clean top bar (`◀ Theater`, Movie Settings, live `00:00:00:00` Timecode, Undo/Redo, `+` Add Media), **Draggable Stage / Timeline Split Divider**, and exact **3 Timeline Modes (`Compose` | `Keyframe` | `Perform`)**.
+- **Full-Screen Draw & Mini-Flipbook Mode**: Separate Procreate-style drawing mode with sleek left edge sliders, 10-Brush Library, StreamLine, QuickShape, Symmetry Guides, Multi-Layer Panel (Blend Modes, Alpha Lock, Clipping Mask), bottom **Mini-Flipbook** bar (`◀`, `F 1/12`, `▶`, `+ Frame`, `Dup F`, Play), and a **`Done`** button to return cleanly to the Timeline.
+- **Pro Multi-Format Export**: 720p, 1080p, 1440p, and 4K MP4 (H.264 + AAC Audio), Current Frame PNG, and PNG Image Sequence.
