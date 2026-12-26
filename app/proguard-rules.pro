@@ -1,0 +1,1 @@
+# DreamDroid ProGuard rules
